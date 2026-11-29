@@ -567,6 +567,8 @@ private final class TBVideoPipeline: @unchecked Sendable {
     private let displayName: String
     private let displayID: CGDirectDisplayID
     private let usesRawNV12: Bool
+    /// HEVC Main10 from 10-bit capture; see TBDisplaySenderSession.usesHEVCMain10.
+    private let hevcMain10: Bool
     private let onFirstFrame: @Sendable () -> Void
 
     // Confined to `queue`.
@@ -595,6 +597,7 @@ private final class TBVideoPipeline: @unchecked Sendable {
          displayName: String,
          displayID: CGDirectDisplayID,
          usesRawNV12: Bool,
+         hevcMain10: Bool = false,
          ackAlreadySent: Bool,
          onFirstFrame: @escaping @Sendable () -> Void) {
         self.preset = preset
@@ -603,6 +606,7 @@ private final class TBVideoPipeline: @unchecked Sendable {
         self.displayName = displayName
         self.displayID = displayID
         self.usesRawNV12 = usesRawNV12
+        self.hevcMain10 = hevcMain10
         self.frameRatePacer = TBFrameRatePacer(maximumFrameRate: preset.expectedFrameRate)
         self.ackSent = ackAlreadySent
         self.onFirstFrame = onFirstFrame
@@ -719,7 +723,13 @@ private final class TBVideoPipeline: @unchecked Sendable {
         }
 
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
-        if codecType == kCMVideoCodecType_HEVC {
+        if codecType == kCMVideoCodecType_HEVC, hevcMain10 {
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_HEVC_Main10_AutoLevel)
+            // Tag BT.709 explicitly: the receiver converts and renders with BT.709.
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ColorPrimaries, value: kCVImageBufferColorPrimaries_ITU_R_709_2)
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_TransferFunction, value: kCVImageBufferTransferFunction_ITU_R_709_2)
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_YCbCrMatrix, value: kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+        } else if codecType == kCMVideoCodecType_HEVC {
             VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_HEVC_Main_AutoLevel)
         } else {
             VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Main_AutoLevel)
@@ -1496,6 +1506,18 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         let supported = status == noErr
         cachedHardwareEncoderSupport[cacheKey] = supported
         return supported
+    }
+
+    /// HEVC is sent as Main10 (from 10-bit capture) only to receivers that advertise
+    /// they can display 10-bit decoded frames. 8-bit 4:2:0 shows visible banding in
+    /// smooth gradients; Main10 plus the receiver's dithered conversion removes it.
+    /// Older receivers would misread 10-bit buffers, so absence means 8-bit.
+    static func usesHEVCMain10(
+        codecType: CMVideoCodecType,
+        usesRawNV12: Bool,
+        receiverSupportsMain10: Bool?
+    ) -> Bool {
+        !usesRawNV12 && codecType == kCMVideoCodecType_HEVC && receiverSupportsMain10 == true
     }
 
     static func chooseCodec(
@@ -2878,6 +2900,11 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             // off the main thread, so SwiftUI layout can never stall frame
             // delivery. Preset/dimensions/codec are immutable for a session
             // (the pickers are disabled while streaming), so we capture them once.
+            let hevcMain10 = Self.usesHEVCMain10(
+                codecType: codecType,
+                usesRawNV12: usesRawNV12,
+                receiverSupportsMain10: profile.supportsHEVCMain10
+            )
             let pipeline = TBVideoPipeline(
                 preset: preset,
                 codecType: codecType,
@@ -2885,6 +2912,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                 displayName: session.displayName,
                 displayID: session.displayID,
                 usesRawNV12: usesRawNV12,
+                hevcMain10: hevcMain10,
                 ackAlreadySent: sessionAckSent,
                 onFirstFrame: { [weak self] in
                     Task { @MainActor in self?.handleFirstEncodedFrame() }
@@ -2892,7 +2920,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             )
             guard pipeline.start() else { return false }
             self.pipeline = pipeline
-            TBLog.connection.info("capture: pipeline started preset=\(preset.rawValue, privacy: .public) source=\(String(describing: self.captureSource), privacy: .public) codec=\(codecName, privacy: .public) rawNV12=\(usesRawNV12, privacy: .public)")
+            TBLog.connection.info("capture: pipeline started preset=\(preset.rawValue, privacy: .public) source=\(String(describing: self.captureSource), privacy: .public) codec=\(codecName, privacy: .public) main10=\(hevcMain10, privacy: .public) rawNV12=\(usesRawNV12, privacy: .public)")
 
             let display: SCDisplay
             if captureSource == .desktopMirror {
@@ -2925,7 +2953,10 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             configuration.height = preset.height
             configuration.minimumFrameInterval = CMTime(value: 1, timescale: Int32(preset.captureRequestFrameRate))
             configuration.queueDepth = preset.queueDepth
-            configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            // Main10 needs 10-bit input; VideoToolbox converts 10-bit RGB to 10-bit YCbCr.
+            configuration.pixelFormat = hevcMain10
+                ? kCVPixelFormatType_ARGB2101010LEPacked
+                : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
             configuration.shouldBeOpaque = true
             configuration.showsCursor = !usesCursorOverlay
             configuration.scalesToFit = true
