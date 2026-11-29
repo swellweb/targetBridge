@@ -1524,6 +1524,13 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         if preferredCodec == kCMVideoCodecType_HEVC, hevcAvailable {
             return TBDisplayCodecDecision(codecType: kCMVideoCodecType_HEVC, usedFallback: false)
         }
+        // A manual HEVC choice is honoured on a receiver that decodes HEVC only in
+        // software (no HEVC decode block, e.g. a Haswell iMac): the user asked for it,
+        // and it is the only way to get HEVC-only features such as Main10 there.
+        // Automatic keeps treating software HEVC as a last resort.
+        if preference == .hevc, receiverSupportsHEVCSoftware, senderSupportsHEVC {
+            return TBDisplayCodecDecision(codecType: kCMVideoCodecType_HEVC, usedFallback: false)
+        }
         if preferredCodec == kCMVideoCodecType_H264, h264Available {
             return TBDisplayCodecDecision(codecType: kCMVideoCodecType_H264, usedFallback: false)
         }
