@@ -24,6 +24,33 @@ final class TBHEVCSoftwareCapabilityTests: XCTestCase {
         }
     }
 
+    func testMain10OnlyForHEVCToReceiversThatAdvertiseIt() {
+        XCTAssertTrue(TBDisplaySenderSession.usesHEVCMain10(
+            codecType: kCMVideoCodecType_HEVC, usesRawNV12: false, receiverSupportsMain10: true))
+        for advertised in [nil, false] as [Bool?] {
+            XCTAssertFalse(TBDisplaySenderSession.usesHEVCMain10(
+                codecType: kCMVideoCodecType_HEVC, usesRawNV12: false, receiverSupportsMain10: advertised))
+        }
+        XCTAssertFalse(TBDisplaySenderSession.usesHEVCMain10(
+            codecType: kCMVideoCodecType_H264, usesRawNV12: false, receiverSupportsMain10: true))
+        XCTAssertFalse(TBDisplaySenderSession.usesHEVCMain10(
+            codecType: kCMVideoCodecType_HEVC, usesRawNV12: true, receiverSupportsMain10: true))
+    }
+
+    func testMain10CapabilityRoundTripsAndDefaultsToAbsent() throws {
+        let legacy = """
+        {"receiverName":"Test","panelWidth":2560,"panelHeight":1440,
+        "modeWidth":2560,"modeHeight":1440,"refreshRate":60,"hiDPI":false,
+        "captureWidth":2560,"captureHeight":1440,"supportsHEVCDecode":false}
+        """
+        var profile = try JSONDecoder().decode(TBMonitorDisplayProfile.self, from: Data(legacy.utf8))
+        XCTAssertNil(profile.supportsHEVCMain10)
+        profile.supportsHEVCMain10 = true
+        let decoded = try JSONDecoder().decode(TBMonitorDisplayProfile.self,
+            from: JSONEncoder().encode(profile))
+        XCTAssertEqual(decoded.supportsHEVCMain10, true)
+    }
+
     func testLegacyAndExplicitSoftwareProfilesRoundTrip() throws {
         let json = """
         {"receiverName":"Test","panelWidth":5120,"panelHeight":2880,

@@ -44,6 +44,9 @@ struct TBMonitorDisplayProfile: Codable {
     var captureHeight: Int
     var supportsHEVCDecode: Bool?
     var supportsHEVCSoftwareDecode: Bool?
+    /// The receiver converts 10-bit (Main10) decoded frames for display.
+    /// Optional so older receivers still decode; absent means "cannot".
+    var supportsHEVCMain10: Bool?
     var supportsRawNV12: Bool?
     var inputMonitoringTrusted: Bool?
     var accessibilityTrusted: Bool?
