@@ -12,7 +12,8 @@ final class TBHEVCSoftwareCapabilityTests: XCTestCase {
                     senderSupportsH264: false, senderSupportsHEVC: true,
                     receiverSupportsHEVCSoftware: software)
                 XCTAssertEqual(decision?.codecType, software ? kCMVideoCodecType_HEVC : nil)
-                XCTAssertEqual(decision?.usedFallback, software ? true : nil)
+                // A manual HEVC choice served by software decode is honoured, not a fallback.
+                XCTAssertEqual(decision?.usedFallback, software ? (preference != .hevc) : nil)
             }
             XCTAssertNil(TBDisplaySenderSession.chooseCodec(
                 preference: preference, preset: .native5k, receiverSupportsHEVC: false,
@@ -22,6 +23,30 @@ final class TBHEVCSoftwareCapabilityTests: XCTestCase {
                 senderSupportsH264: false, senderSupportsHEVC: false,
                 receiverSupportsHEVCSoftware: true))
         }
+    }
+
+    func testManualHEVCUsesSoftwareDecodeEvenWhenH264IsAvailable() {
+        let manual = TBDisplaySenderSession.chooseCodec(
+            preference: .hevc, preset: .smooth1440p60, receiverSupportsHEVC: false,
+            senderSupportsH264: true, senderSupportsHEVC: true,
+            receiverSupportsHEVCSoftware: true)
+        XCTAssertEqual(manual?.codecType, kCMVideoCodecType_HEVC)
+        XCTAssertEqual(manual?.usedFallback, false)
+
+        // Automatic still prefers hardware-decodable H.264 over software HEVC.
+        let automatic = TBDisplaySenderSession.chooseCodec(
+            preference: .automatic, preset: .smooth1440p60, receiverSupportsHEVC: false,
+            senderSupportsH264: true, senderSupportsHEVC: true,
+            receiverSupportsHEVCSoftware: true)
+        XCTAssertEqual(automatic?.codecType, kCMVideoCodecType_H264)
+
+        // Without the explicit software capability, manual HEVC still falls back to H.264.
+        let unadvertised = TBDisplaySenderSession.chooseCodec(
+            preference: .hevc, preset: .smooth1440p60, receiverSupportsHEVC: false,
+            senderSupportsH264: true, senderSupportsHEVC: true,
+            receiverSupportsHEVCSoftware: false)
+        XCTAssertEqual(unadvertised?.codecType, kCMVideoCodecType_H264)
+        XCTAssertEqual(unadvertised?.usedFallback, true)
     }
 
     func testLegacyAndExplicitSoftwareProfilesRoundTrip() throws {
