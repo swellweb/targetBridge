@@ -41,7 +41,12 @@ struct TBDisplaySenderApp: App {
                 .onOpenURL { url in
                     TBSenderAutomation.handle(url: url)
                 }
+                // Deliver targetbridge:// URLs (CLI, Shortcuts, scripts) to the window
+                // that is already open. Without this, SwiftUI's WindowGroup opens an
+                // extra main window for every URL. File > New Window still works.
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         }
+        .handlesExternalEvents(matching: ["*"])
         .defaultSize(width: 860, height: 860)
         .commands {
             CommandGroup(replacing: .appTermination) {
