@@ -13,6 +13,7 @@
  * less likely than with SwiftUI / AppKit programmatic UIs.
  */
 
+#include <libswscale/swscale.h>
 #include "net.h"
 #include "decoder.h"
 #include "display.h"
@@ -671,6 +672,8 @@ static void bonjour_update(struct app *a, uint16_t port) {
     TXTRecordSetValue(&txt, "version", (uint8_t)strlen(TB_RECEIVER_VERSION), TB_RECEIVER_VERSION);
     TXTRecordSetValue(&txt, "supportsHEVCDecode", 1, tb_dec_supports_hevc_hwdecode() ? "1" : "0");
     TXTRecordSetValue(&txt, "supportsHEVCSoftwareDecode", 1, tb_dec_supports_hevc_softwaredecode() ? "1" : "0");
+    /* Decoded 10-bit (Main10) frames are converted for display; see p010_to_nv12(). */
+    TXTRecordSetValue(&txt, "supportsHEVCMain10", 1, "1");
     TXTRecordSetValue(&txt, "supportsRawNV12", 1, "1");
 
     struct tb_display_info info;
@@ -993,6 +996,46 @@ static void drop_pending_frame(struct app *a) {
 
 /* Upload + present the newest decoded frame, if any. Called once per main
  * loop iteration, after the socket has been drained. */
+/* A 10-bit stream (HEVC Main10) makes FFmpeg ask VideoToolbox for P010-layout
+ * buffers ('x420'/'xf20'): 16-bit samples, not the 8-bit NV12 that on_frame()
+ * uploads. Convert those to NV12 with swscale, whose 10->8 bit path applies an
+ * ordered dither, so the extra precision shows up as smooth gradients on an
+ * 8-bit panel instead of being read as garbage. */
+static struct SwsContext *g_p010_sws = NULL;
+static uint8_t *g_p010_nv12 = NULL;
+static size_t g_p010_nv12_cap = 0;
+static OSType g_last_pixbuf_format = 0;
+
+static int is_ten_bit_biplanar(OSType fmt) {
+    return fmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
+           fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
+}
+
+static int p010_to_nv12(const uint8_t **y, size_t *ys, const uint8_t **uv, size_t *us,
+                        int w, int h, OSType fmt) {
+    size_t need = (size_t)w * (size_t)h * 3 / 2;
+    if (need > g_p010_nv12_cap) {
+        uint8_t *buf = (uint8_t *)realloc(g_p010_nv12, need);
+        if (!buf) return -1;
+        g_p010_nv12 = buf;
+        g_p010_nv12_cap = need;
+    }
+    g_p010_sws = sws_getCachedContext(g_p010_sws, w, h, AV_PIX_FMT_P010LE,
+                                      w, h, AV_PIX_FMT_NV12, SWS_POINT, NULL, NULL, NULL);
+    if (!g_p010_sws) return -1;
+    int full = fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
+    const int *coeffs = sws_getCoefficients(SWS_CS_ITU709);
+    sws_setColorspaceDetails(g_p010_sws, coeffs, full, coeffs, full, 0, 1 << 16, 1 << 16);
+    const uint8_t *src[4] = { *y, *uv, NULL, NULL };
+    int src_stride[4] = { (int)*ys, (int)*us, 0, 0 };
+    uint8_t *dst[4] = { g_p010_nv12, g_p010_nv12 + (size_t)w * (size_t)h, NULL, NULL };
+    int dst_stride[4] = { w, w, 0, 0 };
+    if (sws_scale(g_p010_sws, src, src_stride, 0, h, dst, dst_stride) <= 0) return -1;
+    *y = dst[0]; *ys = (size_t)w;
+    *uv = dst[1]; *us = (size_t)w;
+    return 0;
+}
+
 static void present_pending_frame(struct app *a) {
     CVPixelBufferRef pb = a->pending_pixbuf;
     if (!pb) return;
@@ -1004,7 +1047,18 @@ static void present_pending_frame(struct app *a) {
         size_t         us =                  CVPixelBufferGetBytesPerRowOfPlane(pb, 1);
         int w = (int)CVPixelBufferGetWidth(pb);
         int h = (int)CVPixelBufferGetHeight(pb);
-        if (y && uv && w > 0 && h > 0) {
+        OSType fmt = CVPixelBufferGetPixelFormatType(pb);
+        if (fmt != g_last_pixbuf_format) {
+            g_last_pixbuf_format = fmt;
+            fprintf(stderr, "[disp] decoded buffer format %c%c%c%c %dx%d\n",
+                    (char)(fmt >> 24), (char)(fmt >> 16), (char)(fmt >> 8), (char)fmt, w, h);
+        }
+        int ok = y && uv && w > 0 && h > 0;
+        if (ok && is_ten_bit_biplanar(fmt) && p010_to_nv12(&y, &ys, &uv, &us, w, h, fmt) < 0) {
+            fprintf(stderr, "[disp] 10-bit to NV12 conversion failed; frame dropped\n");
+            ok = 0;
+        }
+        if (ok) {
             on_frame(y, (int)ys, uv, (int)us, w, h, a);
         }
         CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
@@ -1947,7 +2001,7 @@ static void send_receiver_info(struct app *a) {
         "{\"receiverName\":\"%s\",\"panelWidth\":%u,\"panelHeight\":%u,"
         "\"modeWidth\":%u,\"modeHeight\":%u,\"refreshRate\":60,"
         "\"hiDPI\":%s,\"captureWidth\":%u,\"captureHeight\":%u,"
-        "\"supportsHEVCDecode\":%s,\"supportsHEVCSoftwareDecode\":%s,\"supportsRawNV12\":true,\"inputMonitoringTrusted\":%s,\"accessibilityTrusted\":%s,"
+        "\"supportsHEVCDecode\":%s,\"supportsHEVCSoftwareDecode\":%s,\"supportsHEVCMain10\":true,\"supportsRawNV12\":true,\"inputMonitoringTrusted\":%s,\"accessibilityTrusted\":%s,"
         "\"supportsNightShift\":%s,\"supportsTrueTone\":%s}",
         escaped_name,
         profile.panel_w,
