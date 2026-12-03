@@ -213,10 +213,7 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
         case .crisp2160p60, .retina4k60:
             return 60
         case .native5k:
-            // Same reasoning as the 5K60 profile below: a 5K IDR is several
-            // times the size of a P-frame and lands as a visible hitch when it
-            // is emitted every second.
-            return 192
+            return 48
         case .native5k60Experimental:
             // See maxKeyFrameIntervalDuration.
             return 240
@@ -236,7 +233,7 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
         case .smooth1800p60, .crisp2160p60, .retina4k60:
             return 1
         case .native5k:
-            return 4
+            return 1
         case .native5k60Experimental:
             // A 5K IDR is several times the size of a P-frame and costs the
             // receiver several frame budgets to transfer, decode and upload.
@@ -256,13 +253,13 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
     /// picture is busiest.
     var peakBitRate: Int? {
         switch self {
-        case .native5k, .native5k60Experimental:
+        case .native5k60Experimental:
             // Average-only lets the hardware encoder overshoot for long
             // stretches, which at 5K fills the socket queue faster than a
             // receiver can drain it.
             return averageBitRate * 3 / 2
         case .standard1080p, .smooth1080p60, .standard1440p, .smooth1440p60, .smooth1800p60,
-             .crisp2160p60, .retina4k60:
+             .crisp2160p60, .retina4k60, .native5k:
             return nil
         }
     }
@@ -630,7 +627,7 @@ private final class TBVideoPipeline: @unchecked Sendable {
     let queue = DispatchQueue(label: "fd.tbmonitor.sender.pipeline", qos: .userInteractive)
 
     /// Cross-thread pacing state; the receive loop feeds it, this queue reads it.
-    let flow = TBFrameFlowControl()
+    let flow: TBFrameFlowControl
 
     private let preset: TBDisplayCapturePreset
     private let codecType: CMVideoCodecType
@@ -666,6 +663,7 @@ private final class TBVideoPipeline: @unchecked Sendable {
          displayName: String,
          displayID: CGDirectDisplayID,
          usesRawNV12: Bool,
+         flow: TBFrameFlowControl,
          ackAlreadySent: Bool,
          onFirstFrame: @escaping @Sendable () -> Void) {
         self.preset = preset
@@ -674,6 +672,7 @@ private final class TBVideoPipeline: @unchecked Sendable {
         self.displayName = displayName
         self.displayID = displayID
         self.usesRawNV12 = usesRawNV12
+        self.flow = flow
         self.frameRatePacer = TBFrameRatePacer(maximumFrameRate: preset.expectedFrameRate)
         self.ackSent = ackAlreadySent
         self.onFirstFrame = onFirstFrame
@@ -1470,6 +1469,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     /// out so the real reason is not lost.
     private var lastConnectionStateDetail: String?
     private var heartbeatSequence: UInt64 = 0
+    private var frameFlowControl = TBFrameFlowControl()
     private var statusState: TBDisplaySenderStatusState = .ready
     private var streamingActivity: NSObjectProtocol?
     private var displayWakeAssertionID = IOPMAssertionID(0)
@@ -1726,6 +1726,8 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
 
     func connect() {
         guard connection == nil, !receiverIP.isEmpty, !localInterfaceIP.isEmpty else { return }
+        // Receiver acknowledgements are cumulative for this TCP connection.
+        frameFlowControl = TBFrameFlowControl()
         connectTimeoutWorkItem?.cancel()
         connectTimeoutWorkItem = nil
         recvBuffer.removeAll(keepingCapacity: false)
@@ -2925,6 +2927,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                 displayName: session.displayName,
                 displayID: session.displayID,
                 usesRawNV12: usesRawNV12,
+                flow: frameFlowControl,
                 ackAlreadySent: sessionAckSent,
                 onFirstFrame: { [weak self] in
                     Task { @MainActor in self?.handleFirstEncodedFrame() }

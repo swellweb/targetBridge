@@ -1949,7 +1949,10 @@ static void tb_receiver_send_flow_stats(struct app *a) {
     write_be32(pkt, (uint32_t)(1 + len));
     pkt[4] = TB_PKT_FLOW_STATS;
     memcpy(pkt + 5, json, (size_t)len);
-    (void)send_all(a->client_fd, pkt, 5 + (size_t)len);
+    if (send_all(a->client_fd, pkt, 5 + (size_t)len) < 0) {
+        /* A partial ACK cannot be followed by another framed packet. */
+        a->close_requested = 1;
+    }
 }
 
 static void send_receiver_info(struct app *a) {
