@@ -193,8 +193,8 @@ final class TBReceiverDiscovery: NSObject, ObservableObject {
         receivers = []
     }
 
-    private func upsertReceiver(from service: NetService) {
-        guard let txtData = service.txtRecordData() else { return }
+    private func upsertReceiver(from service: NetService, update: Data? = nil) {
+        guard let txtData = update ?? service.txtRecordData() else { return }
         guard let record = CFNetServiceCreateDictionaryWithTXTData(nil, txtData as CFData)?.takeRetainedValue()
         else { return }
         // Key-only TXT entries are NSNull, not Data; avoid Foundation's forced typed bridge.
@@ -328,7 +328,6 @@ extension TBReceiverDiscovery: NetServiceBrowserDelegate {
             service.delegate = self
             services[service.name]?.stopMonitoring()
             services[service.name] = service
-            service.startMonitoring()
             service.resolve(withTimeout: 5)
             if !moreComing {
                 objectWillChange.send()
@@ -351,6 +350,7 @@ extension TBReceiverDiscovery: NetServiceDelegate {
     func netServiceDidResolveAddress(_ sender: NetService) {
         runOnMain { [weak self] in
             guard self?.services[sender.name] === sender else { return }
+            sender.startMonitoring()
             self?.upsertReceiver(from: sender)
         }
     }
@@ -358,13 +358,14 @@ extension TBReceiverDiscovery: NetServiceDelegate {
     func netService(_ sender: NetService, didUpdateTXTRecord data: Data) {
         runOnMain { [weak self] in
             guard self?.services[sender.name] === sender else { return }
-            self?.upsertReceiver(from: sender)
+            self?.upsertReceiver(from: sender, update: data)
         }
     }
 
     func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
         runOnMain { [weak self] in
-            guard self?.services[sender.name] === sender, sender.txtRecordData() != nil else { return }
+            guard self?.services[sender.name] === sender else { return }
+            sender.startMonitoring()
             self?.upsertReceiver(from: sender)
         }
     }
