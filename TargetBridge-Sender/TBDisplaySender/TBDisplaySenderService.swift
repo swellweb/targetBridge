@@ -2973,7 +2973,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
 
             let filter = SCContentFilter(display: display, excludingWindows: [])
             captureDisplayText = TBDisplaySenderL10n.captureDisplaySCDisplay(language, id: display.displayID)
-            let stream = SCStream(filter: filter, configuration: configuration, delegate: delegate)
+            var stream = SCStream(filter: filter, configuration: configuration, delegate: delegate)
             try stream.addStreamOutput(
                 delegate,
                 type: .screen,
@@ -2986,7 +2986,19 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                     sampleHandlerQueue: DispatchQueue(label: "fd.tbmonitor.sender.audio", qos: .userInteractive)
                 )
             }
-            try await stream.startCapture()
+            do {
+                try await stream.startCapture()
+            } catch let error as NSError where configuration.capturesAudio &&
+                error.domain == SCStreamErrorDomain &&
+                error.code == SCStreamError.Code.failedToStartAudioCapture.rawValue {
+                guard self.pipeline === pipeline, !Task.isCancelled else { return false }
+                TBLog.connection.warning("capture: audio failed to start; retrying video only")
+                NSLog("TargetBridge: audio capture unavailable; retrying video only")
+                configuration.capturesAudio = false
+                stream = SCStream(filter: filter, configuration: configuration, delegate: delegate)
+                try stream.addStreamOutput(delegate, type: .screen, sampleHandlerQueue: pipeline.queue)
+                try await stream.startCapture()
+            }
             scStream = stream
             isStreaming = true
             if usesCursorOverlay { startCursorUpdates(displayID: display.displayID) }
