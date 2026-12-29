@@ -534,6 +534,17 @@ final class TBSenderAutomationParsingTests: XCTestCase {
         XCTAssertFalse(TBSenderAutomation.matches("10.0.0.1", makeReceiver()))
     }
 
+    func testBridgeRecoveryRequiresBothEndpointsAndUniqueSavedPeer() {
+        let peer = makeReceiver()
+        let id = peer.stableIdentity
+        let ip = "169.254.1.1"
+        XCTAssertFalse(TBSenderAutomation.bridgeReady([peer], identity: id, localIP: ""))
+        XCTAssertFalse(TBSenderAutomation.bridgeReady([], identity: id, localIP: ip))
+        XCTAssertFalse(TBSenderAutomation.bridgeReady([peer], identity: "other", localIP: ip))
+        XCTAssertFalse(TBSenderAutomation.bridgeReady([peer, peer], identity: id, localIP: ip))
+        XCTAssertTrue(TBSenderAutomation.bridgeReady([peer], identity: id, localIP: ip))
+    }
+
     func testAutomaticReceiverUsesPreferredStableIdentityAmongSeveral() {
         let preferred = makeReceiver()
         let other = TBDiscoveredReceiver(
