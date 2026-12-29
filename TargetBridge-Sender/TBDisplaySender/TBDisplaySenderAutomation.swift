@@ -129,8 +129,7 @@ enum TBSenderAutomation {
             if flagEnabled(params["retry"] ?? params["autoreconnect"] ?? params["auto-reconnect"]) {
                 continuousConnectTask = Task { await connectContinuously(params) }
             } else {
-                continuousConnectTask = nil
-                Task { _ = await connect(params) }
+                continuousConnectTask = Task { _ = await connect(params, waitForBridge: true) }
             }
         case "disconnect":
             continuousConnectTask?.cancel()
@@ -172,7 +171,7 @@ enum TBSenderAutomation {
     }
 
     @discardableResult
-    private static func connect(_ params: [String: String]) async -> TBDisplaySenderSession? {
+    private static func connect(_ params: [String: String], waitForBridge: Bool = false) async -> TBDisplaySenderSession? {
         let service = TBDisplaySenderService.shared
         guard let session = resolveSession(service, params["session"]) else { return nil }
 
@@ -195,6 +194,22 @@ enum TBSenderAutomation {
         }
 
         let receiver = params["receiver"].flatMap { $0.isEmpty ? nil : $0 } ?? "auto"
+        let identity = session.selectedReceiverID
+        let awaitingBridge = waitForBridge && receiver.lowercased() == "auto" && !identity.isEmpty
+            && session.transportKind == .thunderboltBridge
+            && (rawPath == nil || rawPath?.lowercased() == "thunderbolt")
+            && params["localip"] == nil && params["local-ip"] == nil
+        if awaitingBridge {
+            // At boot, Bonjour and bridge IPv4 can become ready in either order.
+            for _ in 0..<90 {
+                guard !Task.isCancelled, !session.isConnected, !session.isStreaming,
+                      session.transportKind == .thunderboltBridge,
+                      session.selectedReceiverID == identity,
+                      service.sessions.contains(where: { $0 === session }) else { return nil }
+                if bridgeReady(service.discoveredReceivers, identity: identity, localIP: session.localInterfaceIP) { break }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
         let discoveredReceivers = await waitForReceivers(
             service,
             preferredIdentity: receiver.lowercased() == "auto"
@@ -202,6 +217,13 @@ enum TBSenderAutomation {
                 : receiver,
             transportKind: session.transportKind
         )
+        guard !Task.isCancelled else { return nil }
+        if awaitingBridge {
+            guard session.selectedReceiverID == identity, session.transportKind == .thunderboltBridge,
+                  !session.isConnected, !session.isStreaming,
+                  service.sessions.contains(where: { $0 === session }),
+                  bridgeReady(discoveredReceivers, identity: identity, localIP: session.localInterfaceIP) else { return nil }
+        }
         if receiver.lowercased() == "auto" {
             guard let discovered = automaticReceiver(
                 in: discoveredReceivers,
@@ -281,7 +303,7 @@ enum TBSenderAutomation {
             NSLog("[automation] no local interface for transport \(session.transportKind.rawValue); aborting connect")
             return nil
         }
-        guard !TBSystemSleepGate.isSleeping else {
+        guard !Task.isCancelled, !TBSystemSleepGate.isSleeping else {
             NSLog("[automation] the system is going to sleep; not connecting")
             return nil
         }
@@ -412,6 +434,12 @@ enum TBSenderAutomation {
         guard receiver.ip(for: transportKind).isEmpty else { return true }
         NSLog("[automation] \(receiver.receiverName) has no \(transportKind.rawValue) address yet; waiting for it")
         return false
+    }
+
+    static func bridgeReady(_ peers: [TBDiscoveredReceiver], identity: String, localIP: String) -> Bool {
+        guard !identity.isEmpty, !localIP.isEmpty,
+              let peer = automaticReceiver(in: peers, preferredIdentity: identity) else { return false }
+        return !peer.ip(for: .thunderboltBridge).isEmpty
     }
 
     /// Automatic startup is safe only when the preferred display is present or

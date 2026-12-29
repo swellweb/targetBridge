@@ -185,6 +185,7 @@ final class TBReceiverDiscovery: NSObject, ObservableObject {
     private func stop() {
         browser.stop()
         services.values.forEach { service in
+            service.stopMonitoring()
             service.stop()
             service.delegate = nil
         }
@@ -310,6 +311,7 @@ final class TBReceiverDiscovery: NSObject, ObservableObject {
     }
 
     private func removeService(_ service: NetService) {
+        services[service.name]?.stopMonitoring()
         services.removeValue(forKey: service.name)
         receivers.removeAll { $0.serviceName == service.name }
     }
@@ -324,7 +326,9 @@ extension TBReceiverDiscovery: NetServiceBrowserDelegate {
         runOnMain { [weak self] in
             guard let self else { return }
             service.delegate = self
+            services[service.name]?.stopMonitoring()
             services[service.name] = service
+            service.startMonitoring()
             service.resolve(withTimeout: 5)
             if !moreComing {
                 objectWillChange.send()
@@ -346,19 +350,21 @@ extension TBReceiverDiscovery: NetServiceBrowserDelegate {
 extension TBReceiverDiscovery: NetServiceDelegate {
     func netServiceDidResolveAddress(_ sender: NetService) {
         runOnMain { [weak self] in
+            guard self?.services[sender.name] === sender else { return }
             self?.upsertReceiver(from: sender)
         }
     }
 
     func netService(_ sender: NetService, didUpdateTXTRecord data: Data) {
         runOnMain { [weak self] in
+            guard self?.services[sender.name] === sender else { return }
             self?.upsertReceiver(from: sender)
         }
     }
 
     func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
         runOnMain { [weak self] in
-            guard sender.txtRecordData() != nil else { return }
+            guard self?.services[sender.name] === sender, sender.txtRecordData() != nil else { return }
             self?.upsertReceiver(from: sender)
         }
     }

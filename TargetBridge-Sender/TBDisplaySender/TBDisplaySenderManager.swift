@@ -114,6 +114,7 @@ final class TBDisplaySenderService: ObservableObject {
     private var addonCancellable: AnyCancellable?
     private var activationObserver: NSObjectProtocol?
     private var clipboardTimer: Timer?
+    private var bridgeTimer: Timer?
     private var lastClipboardChangeCount: Int = NSPasteboard.general.changeCount
 
     private init() {
@@ -134,6 +135,12 @@ final class TBDisplaySenderService: ObservableObject {
         refreshLocalInterfaces()
         addonStore.refresh()
         restorePersistedSessions()
+        bridgeTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshBridgeIfNeeded()
+            }
+        }
+        bridgeTimer?.tolerance = 0.4
         startClipboardMonitoring()
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification,
@@ -515,6 +522,17 @@ final class TBDisplaySenderService: ObservableObject {
             ?? .automatic
     }
 
+    private func refreshBridgeIfNeeded() {
+        guard !TBSystemSleepGate.isSleeping,
+              sessions.contains(where: { $0.transportKind == .thunderboltBridge }) else { return }
+        let current = detectLocalInterfaces()
+        let bridges = current.filter { $0.transportKind == .thunderboltBridge }
+        guard bridges != localInterfaces.filter({ $0.transportKind == .thunderboltBridge }) else { return }
+        localInterfaces = current
+        normalizeSessionInterfaces()
+        if !bridges.isEmpty { receiverDiscovery.refresh() }
+    }
+
     func refreshLocalInterfaces() {
         localInterfaces = detectLocalInterfaces()
         receiverDiscovery.refresh()
@@ -887,7 +905,7 @@ final class TBDisplaySenderService: ObservableObject {
     }
 
     private func normalizeSessionInterfaces() {
-        for session in sessions {
+        for session in sessions where !session.isConnected && !session.isStreaming {
             let available = availableInterfaces(for: session.transportKind)
             let validIPs = Set(available.map(\.ip))
             let fallbackIP = suggestedInterfaceForNewSession(transportKind: session.transportKind)?.ip
