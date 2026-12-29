@@ -21,6 +21,7 @@
 #include "proto.h"
 #include "tb_gesture_bridge.h"
 #include "tb_display_tweaks.h"
+#include "tb_clipboard.h"
 #include "tb_i18n.h"
 
 #include <SDL.h>
@@ -141,6 +142,7 @@ struct app {
     int      sent_control_down;
     int      sent_caps_down;
     uint64_t last_clipboard_poll_ms;
+    long     last_clipboard_change_count;
     char     last_clipboard_text[4096];
 };
 
@@ -215,7 +217,6 @@ static void tb_receiver_apply_input_event(const uint8_t *payload, size_t len);
 static void tb_receiver_apply_input_control_mode(struct app *a, const uint8_t *payload, size_t len);
 static void tb_receiver_refresh_input_capture(struct app *a);
 static void tb_receiver_set_clipboard_text(const char *text);
-static int tb_receiver_get_clipboard_text(char *dest, size_t size);
 static void tb_receiver_send_clipboard_if_changed(struct app *a);
 static void write_be32(uint8_t *dst, uint32_t value);
 static void tb_receiver_send_display_tweaks_if_changed(struct app *a);
@@ -489,38 +490,24 @@ static void tb_json_escape_string(const char *src, char *dest, size_t size) {
     dest[j] = '\0';
 }
 
+/* Clipboard goes through NSPasteboard in-process (tb_clipboard.m). The old
+ * popen("pbpaste") ran on the main loop every 100 ms in receiverMaster mode;
+ * each call spawned a shell and a helper process and stalled read/decode/
+ * present long enough to drop the stream to a few frames per second. */
 static void tb_receiver_set_clipboard_text(const char *text) {
-    FILE *pipe = popen("pbcopy", "w");
-    if (!pipe) return;
-    if (text && *text) {
-        fwrite(text, 1, strlen(text), pipe);
-    }
-    pclose(pipe);
-}
-
-static int tb_receiver_get_clipboard_text(char *dest, size_t size) {
-    if (!dest || size == 0) return 0;
-    dest[0] = '\0';
-
-    FILE *pipe = popen("pbpaste", "r");
-    if (!pipe) return 0;
-
-    size_t total = 0;
-    while (!feof(pipe) && total + 1 < size) {
-        size_t n = fread(dest + total, 1, size - total - 1, pipe);
-        total += n;
-        if (n == 0) break;
-    }
-    dest[total] = '\0';
-    pclose(pipe);
-    return 1;
+    tb_clipboard_set_text(text);
 }
 
 static void tb_receiver_send_clipboard_if_changed(struct app *a) {
     if (!a || strcmp(a->input_control_mode, "receiverMaster") != 0 || a->client_fd < 0) return;
 
+    /* Cheap counter check first; only read the text after a copy. */
+    const long change_count = tb_clipboard_change_count();
+    if (change_count == a->last_clipboard_change_count) return;
+    a->last_clipboard_change_count = change_count;
+
     char text[4096];
-    if (!tb_receiver_get_clipboard_text(text, sizeof(text))) return;
+    if (!tb_clipboard_get_text(text, sizeof(text))) return;
     if (strcmp(text, a->last_clipboard_text) == 0) return;
 
     snprintf(a->last_clipboard_text, sizeof(a->last_clipboard_text), "%s", text);
@@ -1994,6 +1981,7 @@ static void close_client(struct app *a) {
     tb_disp_set_cursor(a->disp, 0, 0, 1, 1, 0, 0, 0);
     tb_refresh_idle_localized_strings(a);
     a->last_clipboard_text[0] = '\0';
+    a->last_clipboard_change_count = -1;
     tb_parser_free(&a->parser);
     tb_parser_init(&a->parser, on_packet, a);
     drop_pending_frame(a);
