@@ -54,6 +54,13 @@ final class TBReceiverDiscoveryModelTests: XCTestCase {
         XCTAssertEqual(receiver.ip(for: .thunderboltBridge), "169.254.89.80")
     }
 
+    func testThunderboltRejectsLinkLocalNetworkAddress() {
+        let ip = "169.254.1.4"
+        let receiver = makeReceiver(preferredIP: ip, networkIP: ip)
+        XCTAssertEqual(receiver.ip(for: .thunderboltBridge), "")
+        XCTAssertEqual(receiver.ip(for: .networkLink), ip)
+    }
+
     func testThunderboltTransportNeverDialsTheUSBAddress() {
         let receiver = makeReceiver(preferredIP: "169.254.189.3", thunderboltIP: "", usbIP: "169.254.189.3")
         XCTAssertEqual(receiver.ip(for: .thunderboltBridge), "")

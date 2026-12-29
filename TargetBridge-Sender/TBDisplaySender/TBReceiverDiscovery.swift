@@ -102,7 +102,10 @@ struct TBDiscoveredReceiver: Identifiable, Equatable {
             // caller wait for `tbIP`. Receivers older than 3.0 send no `tbIP`
             // and advertise the bridge's link-local address as `ip`: keep that.
             if !thunderboltIP.isEmpty { return thunderboltIP }
-            if preferredIP.hasPrefix("169.254."), preferredIP != usbIP { return preferredIP }
+            if preferredIP.hasPrefix("169.254."),
+               ![usbIP, networkIP, ethernetIP, wifiIP].contains(preferredIP) {
+                return preferredIP
+            }
             return ""
         case .networkLink:
             if localInterfaceIP.hasPrefix("169.254."), !usbIP.isEmpty {
