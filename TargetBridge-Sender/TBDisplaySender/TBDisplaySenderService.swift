@@ -3691,13 +3691,13 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         if flags.contains(.beginConfigurationFlag) { parts.append("beginConfiguration") }
         if flags.contains(.desktopShapeChangedFlag) { parts.append("desktopShapeChanged") }
         let flagText = parts.isEmpty ? "none" : parts.joined(separator: "|")
-        NSLog(
-            "TargetBridge: display reconfiguration displayID=%u ours=%@ flags=%@ online=[%@]",
-            displayID,
-            isOurs ? "yes" : "no",
-            flagText,
-            onlineDisplayIDs().map(String.init).joined(separator: ",")
-        )
+        let onlineText = onlineDisplayIDs().map(String.init).joined(separator: ",")
+        TBLog.connection.notice("""
+            display reconfiguration: displayID=\(displayID, privacy: .public) \
+            ours=\(isOurs ? "yes" : "no", privacy: .public) \
+            flags=\(flagText, privacy: .public) \
+            online=[\(onlineText, privacy: .public)]
+            """)
         if isOurs, session.displayID != kCGNullDirectDisplay {
             displayStateText = describeDisplayState(for: session.displayID)
         }
@@ -3741,10 +3741,10 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         let now = ProcessInfo.processInfo.systemUptime
         if health.state != lastLoggedCaptureHealthState {
             lastLoggedCaptureHealthState = health.state
-            NSLog("TargetBridge: capture health state=%@ frames=%llu idleEvents=%llu", health.state.rawValue, health.frameCount, health.idleCount)
+            TBLog.connection.notice("capture health: state=\(health.state.rawValue, privacy: .public) frames=\(health.frameCount, privacy: .public) idleEvents=\(health.idleCount, privacy: .public)")
         }
         guard health.shouldRestart(now: now) else { return }
-        NSLog("TargetBridge: capture watchdog tripped — state=%@ frames=%llu idleEvents=%llu", health.state.rawValue, health.frameCount, health.idleCount)
+        TBLog.connection.notice("capture watchdog tripped: state=\(health.state.rawValue, privacy: .public) frames=\(health.frameCount, privacy: .public) idleEvents=\(health.idleCount, privacy: .public)")
         scheduleCaptureRestart(reason: "watchdog (\(health.state.rawValue))", delaySeconds: 0.5, onlyIfUnhealthy: true)
     }
 
@@ -3761,20 +3761,21 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             droppedPre: 0,
             droppedPost: 0
         )
-        NSLog(
-            "TargetBridge: stream snapshot streaming=%@ fps=%d virtualID=%u online=%@ pendingPackets=%d inFlightEncode=%d ptsSeq=%lld captured=%d droppedPacing=%d droppedPre=%d droppedPost=%d",
-            isStreaming ? "yes" : "no",
-            liveMetrics.senderFPS,
-            session.displayID,
-            virtualOnline ? "yes" : "no",
-            diag.pending,
-            diag.inFlight,
-            diag.ptsSeq,
-            diag.captured,
-            diag.droppedPacing,
-            diag.droppedPre,
-            diag.droppedPost
-        )
+        // `NSLog` output is redacted to <private> in the unified log. These are
+        // counters and display IDs only, so they are safe to log publicly.
+        TBLog.connection.notice("""
+            stream snapshot: streaming=\(self.isStreaming ? "yes" : "no", privacy: .public) \
+            fps=\(self.liveMetrics.senderFPS, privacy: .public) \
+            virtualID=\(self.session.displayID, privacy: .public) \
+            online=\(virtualOnline ? "yes" : "no", privacy: .public) \
+            pendingPackets=\(diag.pending, privacy: .public) \
+            inFlightEncode=\(diag.inFlight, privacy: .public) \
+            ptsSeq=\(diag.ptsSeq, privacy: .public) \
+            captured=\(diag.captured, privacy: .public) \
+            droppedPacing=\(diag.droppedPacing, privacy: .public) \
+            droppedPre=\(diag.droppedPre, privacy: .public) \
+            droppedPost=\(diag.droppedPost, privacy: .public)
+            """)
     }
 
     private func handleSystemWake() {
@@ -3809,10 +3810,10 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             // or interrupt a stream that recovered during the grace period.
             guard self.isStreaming, self.pipeline === scheduledPipeline else { return }
             if onlyIfUnhealthy && !scheduledPipeline.captureHealthSnapshot.shouldRestart(now: ProcessInfo.processInfo.systemUptime) {
-                NSLog("TargetBridge: capture watchdog recovery cancelled — capture is healthy")
+                TBLog.connection.notice("capture watchdog recovery cancelled: capture is healthy")
                 return
             }
-            NSLog("TargetBridge: \(reason) — soft restart of capture pipeline")
+            TBLog.connection.notice("capture: soft restart reason=\(reason, privacy: .public)")
             await self.softRestartCapture(for: profile)
         }
     }
@@ -3852,7 +3853,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         beginCaptureActivity()
         let started = await startCapture(for: profile)
         if !started {
-            NSLog("TargetBridge: soft restart after wake failed — falling back to full stop")
+            TBLog.connection.error("capture: soft restart after wake failed, falling back to full stop")
             stop(resetStatusTo: .captureError("capture restart after wake failed"))
         }
     }
