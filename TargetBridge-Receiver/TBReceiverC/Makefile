@@ -51,7 +51,7 @@ $(BIN): $(OBJ)
 	$(CC) $(CFLAGS) -fobjc-arc -c -o $@ $<
 
 clean:
-	rm -f $(OBJ) $(BIN) $(TEST_BIN) $(TEST_INPUT_QUEUE_BIN) $(TEST_IDLE_WATCHDOG_BIN) $(TEST_RECEIVER_PROFILE_BIN) test_status_layout test_monitor_shield test_parser_yield test_log_ratelimit test_keyframe_nal test_listen_exclusive
+	rm -f $(OBJ) $(BIN) $(TEST_BIN) $(TEST_INPUT_QUEUE_BIN) $(TEST_IDLE_WATCHDOG_BIN) $(TEST_RECEIVER_PROFILE_BIN) test_status_layout test_monitor_shield test_parser_yield test_log_ratelimit test_keyframe_nal test_listen_exclusive test_redraw_limit
 
 # Unit tests for the packet parser. net.c is pure POSIX, so this needs no
 # ffmpeg/SDL/pkgconf — it runs anywhere, including CI, with no hardware.
@@ -80,7 +80,10 @@ $(TEST_RECEIVER_PROFILE_BIN): tests/test_receiver_profile.c src/receiver_profile
 test_status_layout: tests/test_status_layout.c src/status_layout.h
 	$(CC) $(TEST_CFLAGS) -Isrc tests/test_status_layout.c -o $@
 
-src/display.o: src/status_layout.h
+test_redraw_limit: tests/test_redraw_limit.c src/redraw_limit.h
+	$(CC) $(TEST_CFLAGS) -Isrc tests/test_redraw_limit.c -o $@
+
+src/display.o: src/status_layout.h src/redraw_limit.h
 
 test_parser_yield: tests/test_parser_yield.c src/net.c src/net.h src/proto.h
 	$(CC) $(TEST_CFLAGS) -Isrc tests/test_parser_yield.c src/net.c $(TEST_LDFLAGS) -o $@
@@ -96,7 +99,7 @@ src/decoder.o: src/log_ratelimit.h src/keyframe_nal.h
 test_listen_exclusive: tests/test_listen_exclusive.c src/net.c src/net.h src/proto.h
 	$(CC) $(TEST_CFLAGS) -Isrc tests/test_listen_exclusive.c src/net.c $(TEST_LDFLAGS) -o $@
 
-test: $(TEST_BIN) $(TEST_INPUT_QUEUE_BIN) $(TEST_IDLE_WATCHDOG_BIN) $(TEST_RECEIVER_PROFILE_BIN) test_status_layout test_parser_yield test_log_ratelimit test_keyframe_nal test_listen_exclusive
+test: $(TEST_BIN) $(TEST_INPUT_QUEUE_BIN) $(TEST_IDLE_WATCHDOG_BIN) $(TEST_RECEIVER_PROFILE_BIN) test_status_layout test_parser_yield test_log_ratelimit test_keyframe_nal test_listen_exclusive test_redraw_limit
 	./$(TEST_BIN)
 	./$(TEST_INPUT_QUEUE_BIN)
 	./$(TEST_IDLE_WATCHDOG_BIN)
@@ -106,6 +109,7 @@ test: $(TEST_BIN) $(TEST_INPUT_QUEUE_BIN) $(TEST_IDLE_WATCHDOG_BIN) $(TEST_RECEI
 	./test_log_ratelimit
 	./test_keyframe_nal
 	./test_listen_exclusive
+	./test_redraw_limit
 
 # AppKit lifecycle coverage requires a logged-in macOS GUI session.
 test_monitor_shield: tests/test_monitor_shield.m src/tb_gesture_bridge.m src/tb_gesture_bridge.h
