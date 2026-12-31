@@ -9,6 +9,7 @@
 #include "display.h"
 #include "tb_i18n.h"
 #include "tb_gesture_bridge.h"
+#include "redraw_limit.h"
 #include "status_layout.h"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -64,6 +65,7 @@ struct tb_display {
     int           last_drawable_w;
     int           last_drawable_h;
     int           status_is_connecting;
+    struct tb_redraw_limit status_redraw;   /* waiting and connecting screens */
 };
 
 static uint16_t tb_disp_mac_keycode_for_sdl_scancode(SDL_Scancode scancode) {
@@ -1407,6 +1409,7 @@ static void tb_disp_set_stream_state(struct tb_display *d, int connected, int co
     if (d->is_connected == connected && d->is_connecting == connecting) return;
     d->is_connected = connected;
     d->is_connecting = connecting;
+    tb_redraw_invalidate(&d->status_redraw);
     tb_disp_refresh_window_mode(d);
 }
 
@@ -1496,7 +1499,10 @@ void tb_disp_render_status(struct tb_display *d,
         d->status_is_connecting = 0;
         tb_disp_rebuild_status_texture(d, ip, status, sender, panel, mode, language, permissions,
                                        drawable_w, drawable_h, 0);
+        tb_redraw_invalidate(&d->status_redraw);
     }
+
+    if (!tb_redraw_due(&d->status_redraw, SDL_GetTicks(), 500)) return;
 
     char title[256];
     snprintf(title, sizeof(title), "TBDisplayReceiverC %s — %s — %s", TB_RECEIVER_VERSION, ip, status);
@@ -1529,7 +1535,11 @@ void tb_disp_render_connecting(struct tb_display *d) {
         d->status_is_connecting = 1;
         tb_disp_rebuild_status_texture(d, "", "", "", "", "", "", "",
                                        drawable_w, drawable_h, 1);
+        tb_redraw_invalidate(&d->status_redraw);
     }
+
+    /* The spinner moves: 60 pictures a second, however often this is called. */
+    if (!tb_redraw_due(&d->status_redraw, SDL_GetTicks(), 16)) return;
 
     SDL_SetWindowTitle(d->win, "TargetBridge Receiver — Connecting");
     SDL_RenderClear(d->ren);

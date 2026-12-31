@@ -2386,7 +2386,8 @@ int main(int argc, char **argv) {
         /* Yield when idle or when a nonblocking active socket had no data,
          * otherwise the receiver can busy-spin between incoming frame packets. */
         if (a.client_fd < 0 || !a.have_video_frame || socket_activity == 0) {
-            SDL_Delay(1);
+            /* Nobody connected: no hurry, a new sender waits 10 ms at most. */
+            SDL_Delay(a.client_fd < 0 ? 10 : 1);
         }
     }
 

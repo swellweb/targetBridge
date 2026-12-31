@@ -21,6 +21,7 @@ tbreceiver
 test_net_parser
 test_parser_yield
 test_log_ratelimit
+test_redraw_limit
 test_keyframe_nal
 test_listen_exclusive
 test_input_queue
