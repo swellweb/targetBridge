@@ -76,6 +76,8 @@ struct tb_decoder {
 
     int               want_direct_vt;  /* option: decode with VideoToolbox directly */
     int               direct_vt_failed; /* gave up for this session; FFmpeg decodes */
+    int               ffmpeg_wait_key;  /* FFmpeg took over mid-stream: drop frames
+                                         * until the next parameter sets (keyframe) */
 #if defined(__APPLE__)
     struct tb_vt      vt;
 #endif
@@ -333,7 +335,10 @@ void tb_dec_set_direct_videotoolbox(struct tb_decoder *d, int on) {
 #if defined(__APPLE__)
     /* Off: FFmpeg takes over from the next keyframe. On: VideoToolbox
      * starts with the next parameter sets, which come with every keyframe. */
-    if (!on) vt_close(d);
+    if (!on && d->vt.session) {
+        vt_close(d);
+        d->ffmpeg_wait_key = 1;
+    }
 #endif
 }
 
@@ -372,6 +377,7 @@ void tb_dec_poll(struct tb_decoder *d) {
                 d->vt.errors);
         vt_close(d);
         d->direct_vt_failed = 1;
+        d->ffmpeg_wait_key = 1;
     }
 #else
     (void)d;
@@ -431,6 +437,7 @@ void tb_dec_reset(struct tb_decoder *d) {
     vt_close(d);
 #endif
     d->direct_vt_failed = 0;
+    d->ffmpeg_wait_key = 0;
     if (d->ctx) avcodec_free_context(&d->ctx);
     av_free(d->extradata);
     d->extradata      = NULL;
@@ -589,6 +596,11 @@ static int set_param_sets_ffmpeg(struct tb_decoder *d, const uint8_t *payload, s
 int tb_dec_set_param_sets(struct tb_decoder *d, const uint8_t *payload, size_t len) {
     int changed = 0;
     const int r = set_param_sets_ffmpeg(d, payload, len, &changed);
+    if (d->ffmpeg_wait_key) {
+        /* The keyframe follows these parameter sets: FFmpeg starts clean. */
+        d->ffmpeg_wait_key = 0;
+        if (d->opened && d->ctx) avcodec_flush_buffers(d->ctx);
+    }
 #if defined(__APPLE__)
     /* FFmpeg stays open either way, so it can take over at a keyframe. */
     if (d->want_direct_vt && !d->direct_vt_failed && (changed || !d->vt.session)) {
@@ -668,6 +680,9 @@ int tb_dec_feed_frame(struct tb_decoder *d, const uint8_t *avcc, size_t len) {
     if (d->vt.session) return vt_feed(d, avcc, len);
 #endif
     if (!d->opened) return -1;
+    /* FFmpeg has no reference frames for what VideoToolbox decoded: the
+     * picture stays as it is until the next keyframe. */
+    if (d->ffmpeg_wait_key) return 0;
 
     uint8_t *anb = NULL;
     size_t   anb_len = 0;

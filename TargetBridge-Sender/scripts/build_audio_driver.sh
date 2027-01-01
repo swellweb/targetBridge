@@ -10,6 +10,10 @@ WORK_DIR="$ROOT/.build/AudioDriver"
 ASPL_SRC="$WORK_DIR/libASPL"
 ASPL_PREFIX="$WORK_DIR/prefix"
 ASPL_TAG="v3.1.2"
+# The commit that tag pointed to when it was reviewed. The library ends up in
+# a driver macOS loads into its audio service, so a moved tag must not change
+# what is built.
+ASPL_COMMIT="47f688ed6bb637ab8b7f4b36864734b2b1f69b6b"
 MIN_MACOS="14.0"
 DEST="$REPO_ROOT/build/TargetBridgeAudio.driver"
 IDENTITY="${TARGETBRIDGE_CODESIGN_IDENTITY:--}"
@@ -18,6 +22,11 @@ mkdir -p "$WORK_DIR" "$REPO_ROOT/build"
 
 if [[ ! -d "$ASPL_SRC" ]]; then
   git clone --depth 1 --branch "$ASPL_TAG" https://github.com/gavv/libASPL "$ASPL_SRC"
+fi
+ASPL_HEAD="$(git -C "$ASPL_SRC" rev-parse HEAD)"
+if [[ "$ASPL_HEAD" != "$ASPL_COMMIT" ]]; then
+  echo "libASPL is at $ASPL_HEAD, expected $ASPL_COMMIT ($ASPL_TAG); not building." >&2
+  exit 1
 fi
 
 cmake -S "$ASPL_SRC" -B "$WORK_DIR/libASPL-build" -Wno-dev \

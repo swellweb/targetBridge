@@ -222,6 +222,39 @@ static void test_large_payload_roundtrip(void) {
     tb_parser_free(&p);
 }
 
+/* A parser with its own limit (a data stream before its token is proven)
+ * refuses a larger packet, and accepts one again once the limit is lifted. */
+static void raise_limit_cb(uint8_t type, const uint8_t *payload, size_t len, void *ud) {
+    capture_cb(type, payload, len, NULL);
+    ((struct tb_parser *)ud)->max_packet = 0;
+}
+
+static void test_per_parser_packet_limit(void) {
+    struct tb_parser p;
+    uint8_t big[4 + 1 + 64];
+    put_be32(big, 1 + 64);
+    memset(big + 4, 7, 1 + 64);
+
+    reset_capture();
+    tb_parser_init(&p, capture_cb, NULL);
+    p.max_packet = 16;
+    CHECK(tb_parser_feed(&p, big, sizeof(big)) == -1, "packet above the parser's limit is fatal");
+    CHECK(g_captured_count == 0, "no packet delivered above the limit");
+    tb_parser_free(&p);
+
+    /* Small first packet raises the limit; the large one behind it passes. */
+    uint8_t both[4 + 1 + 2 + sizeof(big)];
+    put_be32(both, 1 + 2);
+    memset(both + 4, 1, 1 + 2);
+    memcpy(both + 7, big, sizeof(big));
+    reset_capture();
+    tb_parser_init(&p, raise_limit_cb, &p);
+    p.max_packet = 16;
+    CHECK(tb_parser_feed(&p, both, sizeof(both)) == 0, "limit lifted by the first packet");
+    CHECK(g_captured_count == 2 && g_captured[1].len == 64, "large packet delivered after the limit was lifted");
+    tb_parser_free(&p);
+}
+
 int main(void) {
     test_link_local_ipv4_classifier();
     test_single_packet_whole_feed();
@@ -231,6 +264,7 @@ int main(void) {
     test_zero_length_is_fatal();
     test_oversized_length_is_fatal();
     test_large_payload_roundtrip();
+    test_per_parser_packet_limit();
 
     if (g_failures == 0) {
         printf("net parser tests: %d checks passed\n", g_checks);

@@ -243,6 +243,11 @@ static int tb_raw_regions_apply_seq(struct tb_raw_frame *frame,
 
     struct tb_raw_band *bands = (struct tb_raw_band *)calloc(count, sizeof(*bands));
     if (!bands) return -1;
+    /* One bit per row pair: bands are applied in parallel, so no two may
+     * cover the same rows. That also keeps the memory of all decoded bands
+     * together within one frame. */
+    uint8_t covered[TB_RAW_REGIONS_MAX_DIMENSION / 16];
+    memset(covered, 0, sizeof(covered));
 
     /* Validate everything before touching the frame. */
     size_t offset = table_end;
@@ -281,6 +286,15 @@ static int tb_raw_regions_apply_seq(struct tb_raw_frame *frame,
             ok = 0;
         }
         if (ok && band->length > len - offset) ok = 0;
+        if (ok) {
+            const uint32_t first_pair = band->first_row / 2;
+            const uint32_t end_pair = first_pair + band->rows / 2;
+            for (uint32_t pair = first_pair; pair < end_pair; ++pair) {
+                const uint8_t bit = (uint8_t)(1u << (pair & 7));
+                if (covered[pair >> 3] & bit) { ok = 0; break; }
+                covered[pair >> 3] |= bit;
+            }
+        }
         if (!ok) break;
 
         offset += band->length;

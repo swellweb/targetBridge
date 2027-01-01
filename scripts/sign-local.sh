@@ -8,8 +8,9 @@
 #
 # Default: put this script in a folder together with the downloads (Sender
 # and Receiver, Apple silicon and Intel, zipped or unzipped) and run it. It
-# unpacks the zips into one folder per download, signs every app it finds in
-# one go and shows which app belongs on which Mac. Then copy the apps to the
+# unpacks the TargetBridge zips into one folder per download, signs every
+# TargetBridge app it finds in one go and shows which app belongs on which Mac.
+# Other zips and apps in the folder are left alone. Then copy the apps to the
 # Applications folder of each Mac, or let the script install the ones for
 # this Mac.
 #
@@ -29,8 +30,8 @@ IDENTITY=$(/usr/bin/security find-identity -v -p codesigning \
 [[ "$IDENTITY" =~ ^[0-9A-F]{40}$ ]] || fail "No valid code-signing certificate named \"$NAME\" in your keychain.
 Create or import it and trust it for code signing first (docs/Sender-Signing.md)."
 
-# Unpacks every zip in the folder (and a zip found inside one, as GitHub
-# downloads contain the zipped app) into a folder named after the zip.
+# Unpacks every TargetBridge zip in the folder (and a zip found inside one, as
+# GitHub downloads contain the zipped app) into a folder named after the zip.
 unpack_zips() {
     local dir="$1" pass zip base target
     for pass in 1 2; do
@@ -46,13 +47,16 @@ unpack_zips() {
             echo "Unpacking $(basename "$zip")"
             /bin/mkdir -p "$target"
             /usr/bin/ditto -x -k "$zip" "$target"
-        done < <(/usr/bin/find "$dir" -maxdepth 3 -name '*.zip' -type f -print0)
+        done < <(/usr/bin/find "$dir" -maxdepth 3 -name 'TargetBridge*.zip' -type f -print0)
     done
 }
 
-# Every app bundle in the folder, but not apps nested inside other apps.
+# The TargetBridge apps in the folder, but not apps nested inside other apps.
+# Only these two names: the folder may hold other downloads (when the script
+# is run from Downloads itself), and those must not be signed or installed.
 find_apps() {
-    /usr/bin/find "$1" -maxdepth 4 -name '*.app' -type d -prune -print0
+    /usr/bin/find "$1" -maxdepth 4 -name '*.app' -type d -prune \
+        \( -name 'TargetBridge.app' -o -name 'TargetBridge Receiver.app' \) -print0
 }
 
 app_minimum_macos() {
@@ -111,7 +115,7 @@ else
     while IFS= read -r -d '' app; do
         APPS+=("$app")
     done < <(find_apps "$SCRIPT_DIR")
-    [[ ${#APPS[@]} -gt 0 ]] || fail "No apps or zips found in $SCRIPT_DIR.
+    [[ ${#APPS[@]} -gt 0 ]] || fail "No TargetBridge apps or zips found in $SCRIPT_DIR.
 Put this script in the folder with the TargetBridge downloads, or run: bash sign-local.sh --applications"
 fi
 
