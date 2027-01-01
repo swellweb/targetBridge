@@ -16,7 +16,7 @@ jobs:
             arch: x86_64
           # Apple Silicon is built on Intel runners: GitHub's Apple Silicon
           # runners are often unavailable. Tests run in the Intel job, and
-          # again on Apple Silicon in test-apple-silicon below.
+          # again on Apple Silicon in the workflow test-apple-silicon.yml.
           - os: macos-15-intel
             arch: arm64
             cross: true
@@ -184,41 +184,6 @@ jobs:
       - name: Check Receiver Permission Probe
         if: ${{ !matrix.cross }}
         run: ruby TargetBridge-Sender/scripts/test_permission_status.rb receiver 'build/TargetBridge Receiver.app/Contents/MacOS/TargetBridgeReceiver'
-
-  # The unit tests on a real Apple Silicon Mac: the builds above compile for
-  # Apple Silicon on Intel runners and can't run what they built. A job of
-  # its own that never blocks the builds or fails the run: GitHub's Apple
-  # Silicon runners are often unavailable, so nothing else waits for it.
-  test-apple-silicon:
-    name: Tests on Apple Silicon (does not block the builds)
-    runs-on: macos-15
-    continue-on-error: true
-    timeout-minutes: 30
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v6
-
-      - name: Show Processor
-        run: |
-          uname -m
-          [[ "$(uname -m)" == "arm64" ]]
-
-      # Pure C, no SDL2 or FFmpeg needed.
-      - name: Run Receiver Tests
-        run: |
-          cd TargetBridge-Receiver/TBReceiverC
-          make test
-
-      - name: Install Tools
-        run: |
-          export HOMEBREW_NO_INSTALL_UPGRADE=1
-          command -v xcodegen >/dev/null || brew install xcodegen
-
-      - name: Run Sender Unit Tests
-        run: |
-          cd TargetBridge-Sender
-          xcodegen generate
-          xcodebuild test -project TargetBridge.xcodeproj -scheme TBDisplaySender -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/DerivedData
 
   # legacy-receiver: keep the newest builds in a draft release, so they can
   # be downloaded without the artifact storage (drafts are visible only to
