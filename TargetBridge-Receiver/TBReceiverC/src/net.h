@@ -19,7 +19,10 @@ struct tb_parser {
     size_t     cap;     /* allocated capacity */
     tb_pkt_cb  cb;
     void      *ud;
+    uint32_t   max_packet; /* largest packet accepted; 0 = TB_MAX_PACKET_BYTES */
 };
+
+#define TB_MAX_PACKET_BYTES (64u * 1024u * 1024u)
 
 void tb_parser_init  (struct tb_parser *p, tb_pkt_cb cb, void *ud);
 void tb_parser_free  (struct tb_parser *p);

@@ -105,6 +105,15 @@ int main(void) {
     band_data(&w, width, 4, 1, 1, 0);
     CHECK(tb_raw_regions_apply(&frame, w.buf, w.len, fake_decode, NULL) == -1, "band past the bottom rejected");
 
+    /* Bands are applied in parallel, so they may not share rows. */
+    header(&w, 0, width, height, 2);
+    band_entry(&w, 0, 4, width * 4 + width * 2, TB_RAW_REGIONS_ENCODING_RAW);
+    band_entry(&w, 2, 4, width * 4 + width * 2, TB_RAW_REGIONS_ENCODING_RAW);
+    band_data(&w, width, 4, 1, 1, 0);
+    band_data(&w, width, 4, 2, 2, 0);
+    CHECK(tb_raw_regions_apply(&frame, w.buf, w.len, fake_decode, NULL) == -1, "overlapping bands rejected");
+    CHECK(frame.y[0] == 50, "overlapping bands left the frame untouched");
+
     header(&w, 0, width, height, 1);
     band_entry(&w, 0, 2, width * 3 + 1, TB_RAW_REGIONS_ENCODING_RAW);
     band_data(&w, width, 2, 1, 1, 0);

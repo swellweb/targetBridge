@@ -23,7 +23,7 @@
  * A decoded NV12 band holds its Y rows (width bytes each) followed by its CbCr
  * rows (width bytes each, row count / 2 of them). A decoded RGB10 band holds
  * its rows of 32-bit little-endian ARGB2101010 pixels (width * 4 bytes each).
- * First row and row count are even.
+ * First row and row count are even. Bands of one packet never overlap.
  *
  * Packet type 0x26 carries one part of a frame sent over several parallel
  * data streams: [4 frame sequence, never 0][the 0x24 payload above]. Parts

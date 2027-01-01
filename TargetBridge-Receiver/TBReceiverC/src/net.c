@@ -30,6 +30,7 @@ void tb_parser_init(struct tb_parser *p, tb_pkt_cb cb, void *ud) {
     p->cap = 0;
     p->cb  = cb;
     p->ud  = ud;
+    p->max_packet = 0;
 }
 
 void tb_parser_free(struct tb_parser *p) {
@@ -70,7 +71,10 @@ int tb_parser_feed_until(struct tb_parser *p, const uint8_t *data, size_t n,
     int yielded = 0;
     while (p->len - off >= TB_HDR_BYTES) {
         uint32_t pkt_len = read_be32(p->buf + off);
-        if (pkt_len < 1 || pkt_len > 64 * 1024 * 1024) {  /* sanity */
+        /* Read the limit for every packet: the callback may raise it (a data
+         * stream's limit is small until its first packet proved the token). */
+        const uint32_t max_packet = p->max_packet ? p->max_packet : TB_MAX_PACKET_BYTES;
+        if (pkt_len < 1 || pkt_len > max_packet) {  /* sanity */
             fprintf(stderr, "[net] bad pkt_len=%u\n", pkt_len);
             return -1;
         }

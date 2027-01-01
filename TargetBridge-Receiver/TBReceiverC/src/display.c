@@ -39,7 +39,7 @@ struct tb_display {
     SDL_Texture  *stats_tex;
     int           stats_w, stats_h;
     int           stats_visible;
-    char          last_stats[256];
+    char          last_stats[384];  /* as long as the line main.c builds */
     SDL_Texture  *notice_tex;
     int           notice_w, notice_h;
     char          last_notice[512];
@@ -1390,7 +1390,13 @@ static void tb_disp_render_current(struct tb_display *d) {
     if (d->notice_tex) {
         int out_w = 0, out_h = 0;
         SDL_GetRendererOutputSize(d->ren, &out_w, &out_h);
-        SDL_Rect notice_rect = { 24, out_h - d->notice_h - 24, d->notice_w, d->notice_h };
+        /* Narrower output than the label: shrink it so the text is not cut off. */
+        int notice_w = d->notice_w, notice_h = d->notice_h;
+        if (out_w > 48 && notice_w > out_w - 48) {
+            notice_h = (int)((int64_t)notice_h * (out_w - 48) / notice_w);
+            notice_w = out_w - 48;
+        }
+        SDL_Rect notice_rect = { 24, out_h - notice_h - 24, notice_w, notice_h };
         SDL_RenderCopy(d->ren, d->notice_tex, NULL, &notice_rect);
     }
     SDL_RenderPresent(d->ren);

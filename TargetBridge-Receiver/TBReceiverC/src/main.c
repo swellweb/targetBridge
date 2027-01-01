@@ -75,6 +75,7 @@
  * enhanced"). A connection only counts once its first packet carries this
  * session's stream token. */
 #define TB_MAX_DATA_STREAMS 4
+#define TB_DATA_STREAM_HELLO_MAX_BYTES 4096
 
 struct app;
 
@@ -1825,6 +1826,7 @@ static void on_data_stream_packet(uint8_t type, const uint8_t *payload, size_t l
         if (token[0] != '\0' && a->stream_token[0] != '\0' &&
             strcmp(token, a->stream_token) == 0) {
             stream->accepted = 1;
+            stream->parser.max_packet = 0;
             fprintf(stderr, "[main] data stream connected\n");
         } else {
             stream->rejected = 1;
@@ -1878,6 +1880,10 @@ static void accept_data_streams(struct app *a, uint64_t t) {
         slot->opened_ms = t;
         slot->app = a;
         tb_parser_init(&slot->parser, on_data_stream_packet, slot);
+        /* Until the first packet proved the session's token, the connection
+         * may only send that small hello, so a stranger cannot make the
+         * Receiver buffer a large packet. */
+        slot->parser.max_packet = TB_DATA_STREAM_HELLO_MAX_BYTES;
     }
 }
 
