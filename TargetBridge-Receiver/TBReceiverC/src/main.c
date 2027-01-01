@@ -3008,7 +3008,10 @@ int main(int argc, char **argv) {
                 send_receiver_info(&a);
             }
         } else {
-            accept_data_streams(&a, t);
+            /* Only a real session (hello received) has data streams. During a
+             * short connection, such as a language update, the next one waits
+             * in the listen queue: it may be the session itself. */
+            if (a.session_active) accept_data_streams(&a, t);
             int drain_result = drain_socket(&a);
             if (drain_result >= 0 && drain_data_streams(&a, t) > 0 && drain_result == 0) {
                 drain_result = 1;

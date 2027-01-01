@@ -139,7 +139,9 @@ int tb_net_listen(uint16_t port) {
     if (bind(fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
         perror("[net] bind"); close(fd); return -1;
     }
-    if (listen(fd, 1) < 0) {
+    /* Room for data streams that connect together, and for a session that
+     * waits behind a short connection. */
+    if (listen(fd, 16) < 0) {
         perror("[net] listen"); close(fd); return -1;
     }
 
