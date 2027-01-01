@@ -1,5 +1,5 @@
 enum TBDisplaySenderBuildInfo {
-    static let marketingVersion = "3.6.2"
-    static let buildNumber = "20261115000349"
+    static let marketingVersion = "3.6.3"
+    static let buildNumber = "20270101085902"
     static let versionDisplay = "\(marketingVersion) + build \(buildNumber)"
 }
