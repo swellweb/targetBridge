@@ -93,6 +93,39 @@ sudo pkill -f -- '--login-window'; sudo rm -f /Library/LaunchAgents/com.targetbr
 - It checks every 2 seconds whether a user has logged in and then quits.
 - Log: `/private/tmp/TargetBridge-SignInScreen.log`.
 
+## Security: known limitations
+
+Install this mode only if you trust every device on the networks the iMac is
+connected to, and uninstall it when you don't need it. The points below come
+from a review of the code; they were not tested on real hardware.
+
+- **Any device that can reach the iMac can connect.** The Receiver starts
+  before anyone logs in and listens on all network interfaces, not only
+  Thunderbolt. It does not check who connects: there is no pairing, password
+  or encryption.
+- **Mouse and keyboard events from the network are not blocked.** This mode
+  turns off the iMac's own keyboard and mouse as a control for the Mac, but
+  not the other direction. The Receiver still passes on mouse and keyboard
+  events sent by a connected device, so that device may be able to operate
+  the sign-in window. Whether macOS accepts these events there is untested.
+- **The log is in a shared folder.** `/private/tmp` is writable by every user
+  of the iMac, so another local user could interfere with the log file.
+- **The installer does not check where the app is.** It registers the
+  Receiver at its current location, even outside **Applications**. If other
+  users can change files there, they could replace the app that macOS starts
+  at the sign-in window. Move the Receiver to **Applications** before you
+  choose **Install…**.
+
+Possible future improvements:
+
+- Ignore mouse, keyboard and clipboard data from the network in this mode.
+- Pair Sender and Receiver, so that only known Macs can connect.
+- Accept connections only over Thunderbolt or another direct cable, at least
+  as an option.
+- Keep the log in a folder that only the system can write to.
+- Let the installer refuse apps outside **Applications**, and check the
+  app's signature.
+
 ## Status
 
 Experimental and untested on real hardware so far. Apple supports programs at
