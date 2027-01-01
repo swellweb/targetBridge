@@ -6,8 +6,7 @@ struct TBDisplaySenderContentView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                headerCard
+            VStack(alignment: .leading, spacing: 10) {
                 controlDeck
 
                 ForEach(service.sessions) { session in
@@ -21,7 +20,7 @@ struct TBDisplaySenderContentView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(20)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .background(Color.black.opacity(0.02))
@@ -56,102 +55,36 @@ struct TBDisplaySenderContentView: View {
         }
     }
 
-    private var headerCard: some View {
-        SurfaceCard {
-            HStack(alignment: .top, spacing: 16) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color.green.opacity(0.28),
-                                    Color.cyan.opacity(0.12)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                    Image(systemName: "display.2")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                }
-                .frame(width: 58, height: 58)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(TBDisplaySenderL10n.appName(service.language))
-                        .font(.system(size: 31, weight: .bold, design: .rounded))
-                    Text(TBDisplaySenderL10n.appSubtitle(service.language))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 16)
-
-                VStack(alignment: .trailing, spacing: 8) {
-                    statusChip(
-                        service.summaryStatusText(),
-                        tint: service.anyStreaming ? .green : .secondary
-                    )
-                    Text(service.localInterfaceSummaryText)
-                        .font(.system(.footnote, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
-                }
-            }
-        }
-    }
-
     private var controlDeck: some View {
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        sectionHeading(TBDisplaySenderL10n.connectionGroup(service.language))
-                        Text(TBDisplaySenderL10n.multiSessionHint(service.language))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-
-                    HStack(spacing: 10) {
-                        Button(TBDisplaySenderL10n.addSessionButton(service.language)) {
-                            service.addSession()
-                        }
-                        .buttonStyle(.borderedProminent)
-
-                        Button(TBDisplaySenderL10n.refreshIPButton(service.language)) {
-                            service.refreshLocalInterfaces()
-                        }
-                        .buttonStyle(.bordered)
-
-                        Button(TBDisplaySenderL10n.stopAllButton(service.language)) {
-                            service.stopAll()
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(!service.anyConnected)
-                    }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                statusChip(service.summaryStatusText(), tint: service.anyStreaming ? .green : .secondary)
+                Spacer()
+                Button(TBDisplaySenderL10n.addSessionButton(service.language)) {
+                    service.addSession()
                 }
-
-                SurfaceSubcard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(TBDisplaySenderL10n.availableLocalInterfaces(service.language))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Text(service.localInterfaceSummaryText)
-                            .font(.system(.body, design: .monospaced))
-                            .textSelection(.enabled)
-                    }
+                .buttonStyle(.borderedProminent)
+                Button(TBDisplaySenderL10n.stopAllButton(service.language)) {
+                    service.stopAll()
                 }
+                .disabled(!service.anyConnected)
             }
+            DisclosureGroup(TBDisplaySenderL10n.availableLocalInterfaces(service.language)) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(service.localInterfaceSummaryText)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                    Button(TBDisplaySenderL10n.refreshIPButton(service.language)) {
+                        service.refreshLocalInterfaces()
+                    }
+                    Text(TBDisplaySenderL10n.multiSessionHint(service.language))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 4)
+            }
+            .font(.callout)
         }
-    }
-
-    private func sectionHeading(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.system(.caption, design: .rounded, weight: .bold))
-            .tracking(1.1)
-            .foregroundStyle(.secondary)
     }
 
     private func statusChip(_ text: String, tint: Color) -> some View {
@@ -206,22 +139,43 @@ private struct TBDisplaySenderSessionCard: View {
     @ObservedObject var session: TBDisplaySenderSession
     @State private var showingSessionSettings = false
 
-    private let summaryColumns = [
-        GridItem(.adaptive(minimum: 180), spacing: 12)
-    ]
-
     var body: some View {
         SurfaceCard {
-            VStack(alignment: .leading, spacing: 16) {
-                topBar
-                summaryGrid
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Image(systemName: "display")
+                        .font(.title2)
+                        .foregroundStyle(chipTint)
+                        .accessibilityLabel(chipText)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(session.receiverDisplayName.isEmpty ? service.sessionTitle(for: session) : "\(service.sessionTitle(for: session)) · \(session.receiverDisplayName)")
+                            .font(.headline)
+                        Text(session.statusText)
+                            .font(.callout)
+                            .foregroundStyle(session.isStreaming ? Color.green : Color.secondary)
+                            .textSelection(.enabled)
+                    }
+                    Spacer(minLength: 4)
+                    sessionActions
+                }
                 if session.isConnected {
-                    brightnessCard
+                    Text([session.captureSource.title(service.language),
+                          session.capturePreset.title(service.language),
+                          TBDisplaySenderL10n.codecPreferenceTitle(session.codecPreference, language: service.language),
+                          "\(session.senderFPS) fps"].joined(separator: " · "))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 24) {
+                        levelControl(brightnessTitle, icon: "sun.max.fill", value: $session.brightness)
+                        if session.audioEnabled {
+                            levelControl(volumeTitle, icon: "speaker.wave.3.fill", value: $session.volume)
+                        }
+                    }
                 }
-                if session.isConnected && session.audioEnabled {
-                    volumeCard
+                DisclosureGroup(sessionMonitorTitle) {
+                    monitorDetails
                 }
-                monitorDetailsCard
+                .font(.callout)
             }
         }
         .sheet(isPresented: $showingSessionSettings) {
@@ -229,164 +183,72 @@ private struct TBDisplaySenderSessionCard: View {
         }
     }
 
-    private var topBar: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(service.sessionTitle(for: session))
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
-                    Text(session.statusText)
-                        .font(.subheadline)
-                        .foregroundStyle(session.isStreaming ? .green : .secondary)
+    private var sessionActions: some View {
+        HStack(spacing: 8) {
+            Button(session.isConnected ? TBDisplaySenderL10n.stopButton(service.language) : TBDisplaySenderL10n.connectButton(service.language)) {
+                if session.isConnected {
+                    session.stop()
+                } else {
+                    session.connect()
                 }
-
-                Spacer(minLength: 12)
-
-                statusChip
             }
+            .buttonStyle(.borderedProminent)
+            .disabled(!session.isConnected && (trimmedReceiverIP.isEmpty || session.localInterfaceIP.isEmpty))
 
-            HStack(spacing: 10) {
-                Button(session.isConnected ? TBDisplaySenderL10n.stopButton(service.language) : TBDisplaySenderL10n.connectButton(service.language)) {
-                    if session.isConnected {
-                        session.stop()
-                    } else {
-                        session.connect()
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!session.isConnected && (trimmedReceiverIP.isEmpty || session.localInterfaceIP.isEmpty))
-
-                Button {
-                    showingSessionSettings = true
-                } label: {
-                    Label(TBDisplaySenderL10n.showSettings(service.language), systemImage: "gearshape.2")
-                }
-                .buttonStyle(.bordered)
-
-                Button(TBDisplaySenderL10n.removeSessionButton(service.language)) {
-                    service.removeSession(session)
-                }
-                .buttonStyle(.bordered)
-                .disabled(service.sessions.count == 1 || session.isConnected || session.isStreaming)
+            Button {
+                showingSessionSettings = true
+            } label: {
+                Label(TBDisplaySenderL10n.showSettings(service.language), systemImage: "gearshape.2")
             }
+            .buttonStyle(.bordered)
+            .help(TBDisplaySenderL10n.showSettings(service.language))
+
+            Button(role: .destructive) {
+                service.removeSession(session)
+            } label: {
+                Label(TBDisplaySenderL10n.removeSessionButton(service.language), systemImage: "trash")
+            }
+            .help(TBDisplaySenderL10n.removeSessionButton(service.language))
+            .disabled(service.sessions.count == 1 || session.isConnected || session.isStreaming)
         }
+        .labelStyle(.iconOnly)
+        .fixedSize()
     }
 
-    private var summaryGrid: some View {
-        LazyVGrid(columns: summaryColumns, alignment: .leading, spacing: 12) {
-            summaryTile(
-                title: transportTitle,
-                value: session.transportKind.title(service.language),
-                subtitle: service.interfaceDisplayText(for: session.localInterfaceIP)
-            )
-
-            summaryTile(
-                title: receiverTitle,
-                value: session.receiverDisplayName.isEmpty ? TBDisplaySenderL10n.notDetected(service.language) : session.receiverDisplayName,
-                subtitle: session.receiverSubtitle
-            )
-
-            summaryTile(
-                title: sourceTitle,
-                value: session.captureSource.title(service.language),
-                subtitle: session.streamResolutionText
-            )
-
-            summaryTile(
-                title: fpsTitle,
-                value: "\(session.senderFPS)",
-                subtitle: session.isStreaming ? liveSubtitle : idleSubtitle,
-                accent: session.isStreaming ? .green : .secondary
-            )
-        }
-    }
-
-    private var monitorDetailsCard: some View {
-        SurfaceSubcard {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeading(sessionMonitorTitle)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    infoRow(TBDisplaySenderL10n.receiverLabel(service.language), session.receiverPanelText)
-                    infoRow(TBDisplaySenderL10n.virtualDisplayLabel(service.language), session.virtualDisplayText)
-                    infoRow(TBDisplaySenderL10n.streamLabel(service.language), session.streamResolutionText)
-                    infoRow(TBDisplaySenderL10n.fpsLabel(service.language), "\(session.senderFPS)")
-                }
+    private var monitorDetails: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            infoRow(transportTitle, session.transportKind.title(service.language))
+            infoRow(TBDisplaySenderL10n.availableLocalInterfaces(service.language),
+                    service.interfaceDisplayText(for: session.localInterfaceIP))
+            infoRow(receiverTitle, session.receiverSubtitle)
+            infoRow(TBDisplaySenderL10n.receiverLabel(service.language), session.receiverPanelText)
+            infoRow(TBDisplaySenderL10n.virtualDisplayLabel(service.language), session.virtualDisplayText)
+            infoRow(TBDisplaySenderL10n.streamLabel(service.language), session.streamResolutionText)
+            if !session.isConnected {
+                infoRow(sourceTitle, session.captureSource.title(service.language))
+                infoRow(TBDisplaySenderL10n.fpsLabel(service.language), "\(session.senderFPS)")
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 4)
     }
 
-    private var brightnessCard: some View {
-        SurfaceSubcard {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeading(brightnessTitle)
-                HStack(spacing: 12) {
-                    Image(systemName: "sun.min.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.secondary)
-
-                    Slider(value: $session.brightness, in: 0.0...1.0)
-                        .tint(.orange)
-
-                    Image(systemName: "sun.max.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.secondary)
-
-                    Text("\(Int((session.brightness * 100).rounded()))%")
-                        .font(.system(.body, design: .monospaced))
-                        .frame(width: 44, alignment: .trailing)
-                        .foregroundStyle(.secondary)
-                }
-            }
+    private func levelControl(_ title: String, icon: String, value: Binding<Double>) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Slider(value: value, in: 0...1) { Text(title) }
+                .labelsHidden()
+            Text("\(Int((value.wrappedValue * 100).rounded()))%")
+                .font(.caption.monospacedDigit())
+                .frame(width: 38, alignment: .trailing)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var volumeCard: some View {
-        SurfaceSubcard {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeading(volumeTitle)
-                HStack(spacing: 12) {
-                    Image(systemName: "speaker.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.secondary)
-
-                    Slider(value: $session.volume, in: 0.0...1.0)
-                        .tint(.blue)
-
-                    Image(systemName: "speaker.wave.3.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.secondary)
-
-                    Text("\(Int((session.volume * 100).rounded()))%")
-                        .font(.system(.body, design: .monospaced))
-                        .frame(width: 44, alignment: .trailing)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(title)
     }
 
     private var trimmedReceiverIP: String {
         session.receiverIP.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var statusChip: some View {
-        Text(chipText)
-            .font(.system(.footnote, design: .rounded, weight: .bold))
-            .foregroundStyle(chipTint)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(chipTint.opacity(0.12))
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .stroke(chipTint.opacity(0.28), lineWidth: 1)
-            )
     }
 
     private var chipText: String {
@@ -399,32 +261,6 @@ private struct TBDisplaySenderSessionCard: View {
         if session.isStreaming { return .green }
         if session.isConnected { return .orange }
         return .secondary
-    }
-
-    private func sectionHeading(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.system(.caption, design: .rounded, weight: .bold))
-            .tracking(1.0)
-            .foregroundStyle(.secondary)
-    }
-
-    private func summaryTile(title: String, value: String, subtitle: String, accent: Color = .primary) -> some View {
-        SurfaceSubcard {
-            VStack(alignment: .leading, spacing: 8) {
-                sectionHeading(title)
-                Text(value)
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
-                    .foregroundStyle(accent)
-                    .lineLimit(2)
-                    .textSelection(.enabled)
-                Text(subtitle)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .textSelection(.enabled)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
     }
 
     private var transportTitle: String {
@@ -457,16 +293,6 @@ private struct TBDisplaySenderSessionCard: View {
         }
     }
 
-    private var fpsTitle: String {
-        switch service.language {
-        case .italian: return "Telemetria"
-        case .english: return "Telemetry"
-        case .german: return "Telemetrie"
-        case .french: return "Télémétrie"
-        case .chinese: return "实时数据"
-        }
-    }
-
     private var brightnessTitle: String {
         switch service.language {
         case .italian: return "Luminosità"
@@ -487,33 +313,13 @@ private struct TBDisplaySenderSessionCard: View {
         }
     }
 
-    private var liveSubtitle: String {
-        switch service.language {
-        case .italian: return "Fotogrammi in invio"
-        case .english: return "Frames currently sending"
-        case .german: return "Frames werden gesendet"
-        case .french: return "Images en cours d’envoi"
-        case .chinese: return "正在发送画面"
-        }
-    }
-
-    private var idleSubtitle: String {
-        switch service.language {
-        case .italian: return "Nessuno stream attivo"
-        case .english: return "No active stream"
-        case .german: return "Kein aktiver Stream"
-        case .french: return "Aucun flux actif"
-        case .chinese: return "当前没有码流"
-        }
-    }
-
     private var sessionMonitorTitle: String {
         switch service.language {
-        case .italian: return "Sessione monitor"
-        case .english: return "Monitor Session"
-        case .german: return "Monitor-Sitzung"
-        case .french: return "Moniteur de session"
-        case .chinese: return "显示器会话"
+        case .italian: return "Dettagli sessione"
+        case .english: return "Session details"
+        case .german: return "Sitzungsdetails"
+        case .french: return "Détails de la session"
+        case .chinese: return "会话详情"
         }
     }
 

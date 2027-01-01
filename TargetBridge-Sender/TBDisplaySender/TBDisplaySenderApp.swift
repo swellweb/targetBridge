@@ -42,7 +42,7 @@ struct TBDisplaySenderApp: App {
                     TBSenderAutomation.handle(url: url)
                 }
         }
-        .defaultSize(width: 860, height: 860)
+        .defaultSize(width: 620, height: 440)
         .commands {
             CommandGroup(replacing: .appTermination) {
                 Button(TBDisplaySenderL10n.quitApp(service.language)) {
