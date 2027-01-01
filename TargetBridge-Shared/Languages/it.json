@@ -312,6 +312,7 @@
   "receiver.signin.uninstalled_title": "Modalità schermata di accesso disinstallata",
   "receiver.signin.uninstalled_text": "La finestra di accesso si comporta come prima.",
   "receiver.signin.failed_title": "Impossibile modificare la modalità schermata di accesso",
+  "receiver.signin.not_in_applications": "Sposta TargetBridge Receiver nella cartella Applicazioni, aprilo da lì e scegli di nuovo Installa. macOS avvia l'app nella finestra di accesso prima che qualcuno abbia effettuato l'accesso, quindi deve trovarsi in una posizione che solo gli amministratori possono modificare.",
   "receiver.performance.show_stats": "Mostra statistiche prestazioni",
   "receiver.language.auto": "Automatico",
   "receiver.status.waiting_for_sender": "in attesa del Sender",

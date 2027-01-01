@@ -312,6 +312,7 @@
   "receiver.signin.uninstalled_title": "Sign-in screen mode uninstalled",
   "receiver.signin.uninstalled_text": "The sign-in window behaves as before.",
   "receiver.signin.failed_title": "Sign-in screen mode could not be changed",
+  "receiver.signin.not_in_applications": "Move TargetBridge Receiver to the Applications folder and open it from there, then choose Install again. macOS starts the app at the sign-in window before anyone has logged in, so it must be in a place that only administrators can change.",
   "receiver.performance.show_stats": "Show performance stats",
   "receiver.language.auto": "Auto",
   "receiver.status.waiting_for_sender": "waiting for sender",

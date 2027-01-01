@@ -10,7 +10,10 @@ that you install and remove from the Receiver's menu.
 ## Requirements
 
 - TargetBridge Receiver 4.0 in **Applications**, opened there at least once
-  while logged in, so macOS has cleared the download quarantine.
+  while logged in, so macOS has cleared the download quarantine. **Install…**
+  refuses a Receiver anywhere else: macOS starts the app at the sign-in
+  window before anyone has logged in, so it must be in a place that only
+  administrators can change.
 - **Signing with your own certificate** (see
   [Sender signing](Sender-Signing.md#keep-permissions-on-your-own-macs-sign-after-installing))
   is recommended, and needed if the macOS firewall is on (System Settings →
@@ -43,6 +46,11 @@ that you install and remove from the Receiver's menu.
   alive*). The picture appears above the sign-in window.
 - The iMac's keyboard and mouse never control the Mac in this mode, so
   nobody at the locked iMac can use your Mac.
+- The Mac gets a picture and sound on the iMac and nothing else: mouse,
+  keyboard and clipboard data from the connected device are ignored, and so
+  are its changes to the iMac's volume, brightness, Night Shift and True
+  Tone. The iMac keeps the volume and brightness it had at the sign-in
+  window.
 - **Esc or a double-click on the iMac** ends the session: the sign-in window
   is back, the Mac shows *Session ended on the receiver*, and the iMac
   refuses new sessions for 5 minutes, so you can sign in. Keep alive does
@@ -63,22 +71,25 @@ that you install and remove from the Receiver's menu.
   for it, and while no session runs it sleeps at background priority.
 - Installations from before this version: choose **Uninstall…** and
   **Install…** once, so the LaunchAgent also tells macOS to wait at most
-  5 seconds (instead of 20) for it when someone logs in. The other
-  improvements apply after updating the Receiver app alone.
+  5 seconds (instead of 20) for it when someone logs in, and so the log moves
+  out of the shared temporary folder. The other improvements, including the
+  ignored input from the network, apply after updating the Receiver app
+  alone.
 - If start-up still seems slow, the instance's log is in
-  `/private/tmp/TargetBridge-SignInScreen.log`.
+  `/Library/Logs/TargetBridge/SignInScreen.log`.
 
 ## Uninstall
 
 Choose **Sign-in screen mode (experimental) → Uninstall…** and enter an
-administrator password. This stops the sign-in screen Receiver and removes
-`/Library/LaunchAgents/com.targetbridge.receiver.signin.plist`; the sign-in
-window behaves exactly as before.
+administrator password. This stops the sign-in screen Receiver, and only
+that one process, and removes
+`/Library/LaunchAgents/com.targetbridge.receiver.signin.plist` and the log;
+the sign-in window behaves exactly as before.
 
 Without the Receiver, the same in Terminal:
 
 ```bash
-sudo pkill -f -- '--login-window'; sudo rm -f /Library/LaunchAgents/com.targetbridge.receiver.signin.plist
+sudo pkill -f -- '/TargetBridgeReceiver( .*)? --login-window( |$)'; sudo rm -f /Library/LaunchAgents/com.targetbridge.receiver.signin.plist
 ```
 
 ## How it works
@@ -91,7 +102,12 @@ sudo pkill -f -- '--login-window'; sudo rm -f /Library/LaunchAgents/com.targetbr
   the sign-in window, and may appear before login
   (`canBecomeVisibleWithoutLogin`).
 - It checks every 2 seconds whether a user has logged in and then quits.
-- Log: `/private/tmp/TargetBridge-SignInScreen.log`.
+- Packets that would operate the iMac or change its settings (input events,
+  input control, clipboard, volume, brightness, display tweaks) are dropped
+  before they are handled.
+- Log: `/Library/Logs/TargetBridge/SignInScreen.log`. **Install…** creates
+  the folder so that only the system can write to it; everyone can read the
+  log.
 
 ## Security: known limitations
 
@@ -102,29 +118,31 @@ from a review of the code; they were not tested on real hardware.
 - **Any device that can reach the iMac can connect.** The Receiver starts
   before anyone logs in and listens on all network interfaces, not only
   Thunderbolt. It does not check who connects: there is no pairing, password
-  or encryption.
-- **Mouse and keyboard events from the network are not blocked.** This mode
-  turns off the iMac's own keyboard and mouse as a control for the Mac, but
-  not the other direction. The Receiver still passes on mouse and keyboard
-  events sent by a connected device, so that device may be able to operate
-  the sign-in window. Whether macOS accepts these events there is untested.
-- **The log is in a shared folder.** `/private/tmp` is writable by every user
-  of the iMac, so another local user could interfere with the log file.
-- **The installer does not check where the app is.** It registers the
-  Receiver at its current location, even outside **Applications**. If other
-  users can change files there, they could replace the app that macOS starts
-  at the sign-in window. Move the Receiver to **Applications** before you
-  choose **Install…**.
+  or encryption. Such a device can show its picture above the sign-in window
+  and play sound, until someone ends the session with Esc or a double-click
+  on the iMac. It cannot operate the iMac (see below).
+- **The installer checks the app's location, not its signature.** It accepts
+  a Receiver in **Applications** only, but does not verify who signed it.
+
+Closed in this version:
+
+- Mouse, keyboard and clipboard data from the network, and changes to the
+  iMac's volume, brightness, Night Shift and True Tone, are ignored in this
+  mode. Before, only the iMac's own keyboard and mouse were turned off as a
+  control for the Mac, not the other direction.
+- The log is in `/Library/Logs/TargetBridge`, which only the system can write
+  to, instead of the shared temporary folder. Reinstall the mode once to move
+  it.
+- **Install…** refuses a Receiver outside **Applications**, and
+  **Uninstall…** stops only the sign-in screen Receiver instead of every
+  process whose command line contains `--login-window`.
 
 Possible future improvements:
 
-- Ignore mouse, keyboard and clipboard data from the network in this mode.
 - Pair Sender and Receiver, so that only known Macs can connect.
 - Accept connections only over Thunderbolt or another direct cable, at least
   as an option.
-- Keep the log in a folder that only the system can write to.
-- Let the installer refuse apps outside **Applications**, and check the
-  app's signature.
+- Let the installer check the app's signature.
 
 ## Status
 

@@ -29,6 +29,7 @@
 #include "tb_display_tweaks.h"
 #include "tb_background_ui.h"
 #include "tb_signin_mode.h"
+#include "signin_policy.h"
 #include "tb_i18n.h"
 
 #include <SDL.h>
@@ -172,6 +173,7 @@ struct app {
     int      signin_window_shown;
     uint64_t signin_refuse_until_ms;   /* after Esc / double-click on the iMac */
     uint64_t signin_last_console_check_ms;
+    uint64_t signin_ignored_logged;    /* one bit per ignored packet type, per session */
     int      have_video_frame;
     /* A real streaming session has begun (the sender sent a session packet, not
      * just a transient probe like a UI-language push). Gates the fullscreen
@@ -1534,6 +1536,18 @@ static void tb_apply_session_volume(double level) {
 
 static void on_packet(uint8_t type, const uint8_t *payload, size_t len, void *ud) {
     struct app *a = (struct app *)ud;
+    /* Sign-in screen mode: nobody is logged in and the connected device is
+     * unknown, so it gets a picture and sound only. Mouse, keyboard and
+     * clipboard data and changes to the iMac's volume, brightness, Night
+     * Shift and True Tone are ignored. */
+    if (a->signin_mode && tb_signin_blocks_packet(type)) {
+        const uint64_t bit = 1ULL << (type & 63);
+        if (!(a->signin_ignored_logged & bit)) {
+            a->signin_ignored_logged |= bit;
+            fprintf(stderr, "[signin] ignoring packets of type 0x%02x\n", type);
+        }
+        return;
+    }
     switch (type) {
     case TB_PKT_UI_LANGUAGE:
         {
@@ -1734,12 +1748,9 @@ static void on_packet(uint8_t type, const uint8_t *payload, size_t len, void *ud
         tb_receiver_apply_input_event(payload, len);
         break;
     case TB_PKT_INPUT_CONTROL:
-        /* Sign-in screen mode: the iMac's keyboard and mouse never control
-         * the Mac, so nobody at the locked iMac can use it. */
-        if (a->signin_mode) {
-            fprintf(stderr, "[signin] ignoring input control request\n");
-            break;
-        }
+        /* Never reached in sign-in screen mode (see the top of this
+         * function): the iMac's keyboard and mouse never control the Mac, so
+         * nobody at the locked iMac can use it. */
         tb_receiver_apply_input_control_mode(a, payload, len);
         break;
     case TB_PKT_HEARTBEAT:
@@ -2578,6 +2589,7 @@ static void close_client(struct app *a) {
     tb_disp_set_cursor(a->disp, 0, 0, 1, 1, 0, 0, 0);
     tb_refresh_idle_localized_strings(a);
     a->last_clipboard_text[0] = '\0';
+    a->signin_ignored_logged = 0;
     tb_parser_free(&a->parser);
     tb_parser_init(&a->parser, on_packet, a);
     drop_pending_frame(a);
@@ -2875,6 +2887,9 @@ int main(int argc, char **argv) {
                 tb_background_ui_show_message(
                     tb_i18n_get(install ? "receiver.signin.installed_title" : "receiver.signin.uninstalled_title"),
                     tb_i18n_get(install ? "receiver.signin.installed_text" : "receiver.signin.uninstalled_text"));
+            } else if (result == TB_SIGNIN_NOT_IN_APPLICATIONS) {
+                tb_background_ui_show_message(tb_i18n_get("receiver.signin.failed_title"),
+                                              tb_i18n_get("receiver.signin.not_in_applications"));
             } else if (result < 0) {
                 tb_background_ui_show_message(tb_i18n_get("receiver.signin.failed_title"), error);
             }

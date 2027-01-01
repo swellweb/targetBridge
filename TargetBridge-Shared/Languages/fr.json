@@ -312,6 +312,7 @@
   "receiver.signin.uninstalled_title": "Mode écran de connexion désinstallé",
   "receiver.signin.uninstalled_text": "La fenêtre de connexion se comporte comme avant.",
   "receiver.signin.failed_title": "Impossible de modifier le mode écran de connexion",
+  "receiver.signin.not_in_applications": "Déplacez TargetBridge Receiver dans le dossier Applications, ouvrez-le depuis ce dossier, puis choisissez de nouveau Installer. macOS lance l'app à la fenêtre de connexion avant toute ouverture de session ; elle doit donc se trouver à un emplacement que seuls les administrateurs peuvent modifier.",
   "receiver.performance.show_stats": "Afficher les statistiques",
   "receiver.language.auto": "Auto",
   "receiver.status.waiting_for_sender": "en attente du sender",

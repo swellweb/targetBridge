@@ -312,6 +312,7 @@
   "receiver.signin.uninstalled_title": "Anmeldebildschirm-Modus deinstalliert",
   "receiver.signin.uninstalled_text": "Das Anmeldefenster verhält sich wieder wie vorher.",
   "receiver.signin.failed_title": "Anmeldebildschirm-Modus konnte nicht geändert werden",
+  "receiver.signin.not_in_applications": "Bewege TargetBridge Receiver in den Ordner „Programme“, öffne die App von dort und wähle dann erneut „Installieren“. macOS startet die App am Anmeldefenster, bevor sich jemand angemeldet hat. Sie muss deshalb an einem Ort liegen, den nur Administratoren ändern können.",
   "receiver.performance.show_stats": "Leistungswerte anzeigen",
   "receiver.language.auto": "Automatisch",
   "receiver.status.waiting_for_sender": "warte auf Sender",

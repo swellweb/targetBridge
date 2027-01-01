@@ -312,6 +312,7 @@
   "receiver.signin.uninstalled_title": "登录屏幕模式已卸载",
   "receiver.signin.uninstalled_text": "登录窗口恢复为原来的行为。",
   "receiver.signin.failed_title": "无法更改登录屏幕模式",
+  "receiver.signin.not_in_applications": "请将 TargetBridge Receiver 移到“应用程序”文件夹并从那里打开，然后再次选择“安装”。macOS 会在任何人登录之前于登录窗口启动此应用，因此它必须位于只有管理员才能更改的位置。",
   "receiver.performance.show_stats": "显示性能统计",
   "receiver.language.auto": "自动",
   "receiver.status.waiting_for_sender": "等待发送端",
