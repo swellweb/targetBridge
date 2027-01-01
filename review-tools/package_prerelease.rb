@@ -30,5 +30,5 @@ system('codesign', '--verify', '--deep', '--strict', '--all-architectures', rece
 system('ruby', File.join(root, 'TargetBridge-Sender/scripts/test_permission_status.rb'), 'receiver',
   File.join(receiver, 'Contents/MacOS/TargetBridgeReceiver'), exception: true)
 system('ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', receiver,
-  File.join(out, 'TargetBridge-Receiver-arm64.app.zip'), exception: true)
+  File.join(out, 'TargetBridge-Receiver-AppleSilicon-macOS15-Sequoia-and-later.app.zip'), exception: true)
 puts "Prepared three archives in #{out}; Intel Receiver is built natively on the iMac."

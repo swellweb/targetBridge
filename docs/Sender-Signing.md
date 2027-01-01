@@ -79,8 +79,9 @@ by double-clicking it and continue with Part 2.
    ```bash
    bash sign-local.sh
    ```
-   It unpacks the zips into one folder per download, signs every app it
-   finds and lists which app belongs on which Mac, for example
+   It unpacks the TargetBridge zips into one folder per download, signs
+   every TargetBridge app it finds (other zips and apps in the folder are
+   left alone) and lists which app belongs on which Mac, for example
    `TargetBridge Receiver.app (x86_64, for Intel Macs, macOS 10.14 or later)`.
    Each app ends with
    a line like `ok: Authority=TargetBridge Code Signing`. If Keychain Access
