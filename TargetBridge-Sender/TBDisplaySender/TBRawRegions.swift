@@ -104,7 +104,10 @@ enum TBRawRegionPlanner {
     /// this converts them conservatively: rects that only make sense as
     /// pixels are used as they are; rects that fit the content size in points
     /// are sent in both readings. Sending a few extra rows is harmless,
-    /// missing rows would leave stale pixels on the receiver.
+    /// missing rows would leave stale pixels on the receiver. The same goes
+    /// for a stream with fewer pixels than the content has points, and for
+    /// rects in the content's own pixels (points times its scale factor)
+    /// when the stream has a different size: those readings are added too.
     static func pixelRects(
         dirtyRects: [CGRect],
         contentSize: CGSize?,
@@ -119,19 +122,28 @@ enum TBRawRegionPlanner {
         } else if let scaleFactor, scaleFactor > 0 {
             factor = scaleFactor
         }
-        guard factor > 1.01 else { return dirtyRects }
+        func scaled(by value: Double) -> [CGRect] {
+            let scale = CGFloat(value)
+            return dirtyRects.map {
+                CGRect(x: $0.minX * scale, y: $0.minY * scale, width: $0.width * scale, height: $0.height * scale)
+            }
+        }
+        // Rects in the content's own pixels, when the stream isn't that size.
+        var extra: [CGRect] = []
+        if contentSize != nil, let scaleFactor, scaleFactor > 1.01, abs(factor / scaleFactor - 1) > 0.01 {
+            extra = scaled(by: factor / scaleFactor)
+        }
+        // Stream smaller than the content: rects in points shrink with it.
+        if factor < 0.99 { return dirtyRects + scaled(by: factor) + extra }
+        guard factor > 1.01 else { return dirtyRects + extra }
 
         let pointWidth = Double(pixelWidth) / factor
         let pointHeight = Double(pixelHeight) / factor
         let fitPoints = dirtyRects.allSatisfy {
             Double($0.maxX) <= pointWidth + 1 && Double($0.maxY) <= pointHeight + 1
         }
-        guard fitPoints else { return dirtyRects }
-        let scale = CGFloat(factor)
-        let scaled = dirtyRects.map {
-            CGRect(x: $0.minX * scale, y: $0.minY * scale, width: $0.width * scale, height: $0.height * scale)
-        }
-        return dirtyRects + scaled
+        guard fitPoints else { return dirtyRects + extra }
+        return dirtyRects + scaled(by: factor) + extra
     }
 }
 

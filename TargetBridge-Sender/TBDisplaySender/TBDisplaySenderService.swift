@@ -955,9 +955,12 @@ private final class TBVideoPipeline: @unchecked Sendable {
     private var rawWireRatio: Double = 1
     /// Rows sent at reduced size that still have to go out at full size.
     private var rawOwedSpans: [TBRawRowSpan] = []
-    /// The newest captured frame while rows are owed, for the refinement.
+    /// The newest captured frame while rows are owed (for the refinement) or
+    /// while rows of a skipped frame are still pending (for the flush).
     private var rawLatestSource: CVPixelBuffer?
     private var rawRefineWork: DispatchWorkItem?
+    /// Sends pending rows of a skipped frame if no later frame does it.
+    private var rawFlushWork: DispatchWorkItem?
 
     // Read from the main thread (fps timer / watchdog); guarded by `lock`.
     private let lock = NSLock()
@@ -1040,6 +1043,8 @@ private final class TBVideoPipeline: @unchecked Sendable {
             vtEncoderRef = nil
             rawRefineWork?.cancel()
             rawRefineWork = nil
+            rawFlushWork?.cancel()
+            rawFlushWork = nil
             rawLatestSource = nil
             rawOwedSpans = []
         }
@@ -1210,9 +1215,12 @@ private final class TBVideoPipeline: @unchecked Sendable {
         if usesRawRegions {
             collectRawRegions(from: sampleBuffer, pixelBuffer: pixelBuffer)
         }
+        // The refinement sends the newest picture, also of a frame skipped below.
+        if usesRawRegions, !rawOwedSpans.isEmpty { rawLatestSource = pixelBuffer }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard frameRatePacer.shouldEmit(presentationTime: pts) else {
             droppedByFrameRatePacer += 1
+            if usesRawRegions { keepSkippedRawFrame(pixelBuffer) }
             return
         }
         if sendsDPCM {
@@ -1467,7 +1475,7 @@ private final class TBVideoPipeline: @unchecked Sendable {
         // later frame instead of piling packets onto a saturated link.
         if pendingVideoPackets >= preset.maxPendingVideoPackets {
             droppedBeforeEncodeFrames += 1
-            if refining { scheduleRawRefinement() }
+            if refining { scheduleRawRefinement() } else { keepSkippedRawFrame(pixelBuffer) }
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
@@ -1562,6 +1570,8 @@ private final class TBVideoPipeline: @unchecked Sendable {
 
         sendSessionAckIfNeeded()
         rawPendingSpans = []
+        rawFlushWork?.cancel()
+        rawFlushWork = nil
         if fullFrame {
             rawNeedsFullFrame = false
             rawLastFullFrameUptime = now
@@ -1577,11 +1587,12 @@ private final class TBVideoPipeline: @unchecked Sendable {
                 scheduleRawRefinement()
             } else if sendsOwed {
                 rawOwedSpans = []
-                rawLatestSource = nil
                 rawRefineWork?.cancel()
                 rawRefineWork = nil
             }
         }
+        // Everything up to this frame is on its way: nothing to keep it for.
+        if rawOwedSpans.isEmpty { rawLatestSource = nil }
 
         // Link speed: measured on large frames sent onto an idle link, so the
         // time is the transfer itself rather than waiting behind other frames.
@@ -1614,6 +1625,26 @@ private final class TBVideoPipeline: @unchecked Sendable {
             }))
         }
         lock.lock(); _sentFrames += 1; lock.unlock()
+    }
+
+    /// A frame the pacer or backpressure skipped had changed rows. If the
+    /// screen goes still now, no later frame would carry them, so they are
+    /// sent from this frame one frame interval later (unless a frame that is
+    /// sent before then already took them along).
+    private func keepSkippedRawFrame(_ pixelBuffer: CVPixelBuffer) {
+        guard !rawPendingSpans.isEmpty || rawNeedsFullFrame else { return }
+        rawLatestSource = pixelBuffer
+        rawFlushWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.running else { return }
+            self.rawFlushWork = nil
+            guard !self.rawPendingSpans.isEmpty || self.rawNeedsFullFrame,
+                  let source = self.rawLatestSource else { return }
+            // Still no room on the link: sendRawRegions keeps it and tries again.
+            self.sendRawRegions(source)
+        }
+        rawFlushWork = work
+        queue.asyncAfter(deadline: .now() + 1.0 / Double(max(1, preset.expectedFrameRate)), execute: work)
     }
 
     /// Sends owed rows at full size once nothing large changed for a moment.

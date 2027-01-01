@@ -85,6 +85,43 @@ final class TBRawRegionsTests: XCTestCase {
         XCTAssertEqual(result, [rect])
     }
 
+    func testStreamSmallerThanContentAddsShrunkRects() {
+        // Full HD stream of a 2560 x 1440 point display at 2x.
+        let rect = CGRect(x: 100, y: 1400, width: 200, height: 40)
+        let result = TBRawRegionPlanner.pixelRects(
+            dirtyRects: [rect],
+            contentSize: CGSize(width: 2560, height: 1440),
+            scaleFactor: 2,
+            pixelWidth: 1920,
+            pixelHeight: 1080
+        )
+        XCTAssertEqual(result, [
+            rect,
+            CGRect(x: 75, y: 1050, width: 150, height: 30),      // rect in points
+            CGRect(x: 37.5, y: 525, width: 75, height: 15)       // rect in the display's pixels
+        ])
+        let spans = TBRawRegionPlanner.rowSpans(for: result, frameHeight: 1080)
+        XCTAssertTrue(spans.contains { $0.start <= 1050 && $0.end >= 1080 },
+                      "rows near the bottom edge are sent, not clamped away")
+    }
+
+    func testStreamBetweenPointsAndDisplayPixelsAddsBothReadings() {
+        // 4K stream of a 2560 x 1440 point display at 2x (5120 x 2880 pixels).
+        let rect = CGRect(x: 0, y: 100, width: 100, height: 20)
+        let result = TBRawRegionPlanner.pixelRects(
+            dirtyRects: [rect],
+            contentSize: CGSize(width: 2560, height: 1440),
+            scaleFactor: 2,
+            pixelWidth: 3840,
+            pixelHeight: 2160
+        )
+        XCTAssertEqual(result, [
+            rect,
+            CGRect(x: 0, y: 150, width: 150, height: 30),
+            CGRect(x: 0, y: 75, width: 75, height: 15)
+        ])
+    }
+
     // MARK: - Packet layout
 
     private func makeNV12(width: Int, height: Int, y: (Int) -> UInt8, uv: (Int) -> UInt8) throws -> CVPixelBuffer {
