@@ -20,8 +20,11 @@ jobs:
         include:
           - os: macos-15-intel
             arch: x86_64
-          - os: macos-15
+          # Apple Silicon is built on Intel runners: GitHub's Apple Silicon
+          # runners are often unavailable. Tests run in the Intel job.
+          - os: macos-15-intel
             arch: arm64
+            cross: true
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout Code
@@ -29,7 +32,10 @@ jobs:
 
       - name: Install Tools
         run: |
-          brew install xcodegen
+          # Homebrew has no ready-made packages for Intel Macs any more: keep
+          # the runner's cmake instead of compiling a newer one for 30+ minutes.
+          export HOMEBREW_NO_INSTALL_UPGRADE=1
+          brew install cmake xcodegen
 
       - name: Import release signing certificate
         if: ${{ env.TARGETBRIDGE_SIGNING_CONFIGURED == 'true' }}
@@ -47,6 +53,7 @@ jobs:
           [[ "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && REQUIRE_PERSISTENT_SIGNING=1
           TB_SENDER_BUILD="$TB_BUILD" TARGETBRIDGE_REQUIRE_PERSISTENT_SIGNING="$REQUIRE_PERSISTENT_SIGNING" ./scripts/build_targetbridge_sender_app.sh
           file ../build/TargetBridge.app/Contents/MacOS/TargetBridge | grep -q "${{ matrix.arch }}"
+          file ../build/TargetBridge.app/Contents/PlugIns/TargetBridgeAudio.driver/Contents/MacOS/TargetBridgeAudio | grep -q "${{ matrix.arch }}"
 
       - name: Zip App Bundle
         run: |
@@ -65,25 +72,57 @@ jobs:
           path: build/TargetBridge-${{ matrix.arch }}.app.zip
           retention-days: 1
 
+  # Three Receivers, named by processor and lowest supported macOS (see
+  # ci.yml), each with a minimal SDL2 and FFmpeg built from source.
   build-receiver:
-    name: Build Receiver (macOS ${{ matrix.arch }})
+    name: Build Receiver (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
     env:
       TARGETBRIDGE_SIGNING_CONFIGURED: ${{ secrets.TARGETBRIDGE_CODESIGN_P12_BASE64 != '' }}
+      DEPS_PREFIX: ${{ github.workspace }}/receiver-deps
     strategy:
       matrix:
         include:
           - os: macos-15-intel
-            arch: x86_64
-          - os: macos-15
             arch: arm64
+            cross: true
+            label: AppleSilicon-macOS15-Sequoia-and-later
+            max_min_os: "15.0"
+          - os: macos-15-intel
+            arch: x86_64
+            label: Intel-macOS15-Sequoia-and-later
+            max_min_os: "15.0"
+          - os: macos-15-intel
+            arch: x86_64
+            label: Intel-macOS10.14-Mojave-and-later
+            max_min_os: "10.14"
     steps:
       - name: Checkout Code
         uses: actions/checkout@v6
 
-      - name: Install Dependencies
+      - name: Install Build Tools
         run: |
-          brew install ffmpeg sdl2 sdl3 dylibbundler
+          # Homebrew has no ready-made packages for Intel Macs any more: keep
+          # the runner's cmake instead of compiling a newer one for 30+ minutes.
+          export HOMEBREW_NO_INSTALL_UPGRADE=1
+          brew install pkgconf nasm cmake jq dylibbundler
+
+      # Our own minimal SDL2 and FFmpeg (H.264/HEVC + VideoToolbox, swscale)
+      # instead of Homebrew's complete FFmpeg: about 8 MB instead of 53 MB.
+      - name: Cache Libraries
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: receiver-deps
+          key: receiver-deps-${{ matrix.arch }}-${{ matrix.max_min_os }}-sdl2-2.30.9-ffmpeg-7.1-${{ hashFiles('TargetBridge-Receiver/scripts/build_receiver_deps.sh') }}
+
+      - name: Build SDL2 and FFmpeg
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.max_min_os }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bash TargetBridge-Receiver/scripts/build_receiver_deps.sh "$DEPS_PREFIX"
 
       - name: Import release signing certificate
         if: ${{ env.TARGETBRIDGE_SIGNING_CONFIGURED == 'true' }}
@@ -93,29 +132,41 @@ jobs:
           certificate-password: ${{ secrets.TARGETBRIDGE_CODESIGN_P12_PASSWORD }}
 
       - name: Build Receiver App
+        env:
+          TARGETBRIDGE_RECEIVER_MAX_MIN_OS: ${{ matrix.max_min_os }}
         run: |
+          export MACOSX_DEPLOYMENT_TARGET="${{ matrix.max_min_os }}"
+          export TARGETBRIDGE_ARCH="${{ matrix.arch }}"
+          export PKG_CONFIG_PATH="$DEPS_PREFIX/lib/pkgconfig"
+          export DYLD_FALLBACK_LIBRARY_PATH="$DEPS_PREFIX/lib"
+          export TARGETBRIDGE_LIBRARY_DIR="$DEPS_PREFIX/lib"
+          if [[ "${{ matrix.max_min_os }}" == "10.14" ]]; then
+            export CFLAGS=-Werror=unguarded-availability-new
+          fi
           cd TargetBridge-Receiver
           TB_BUILD="$(grep -m1 'CURRENT_PROJECT_VERSION:' ../TargetBridge-Sender/project.yml | sed -E 's/.*\"([^\"]+)\".*/\1/')"
           test -n "$TB_BUILD"
           REQUIRE_PERSISTENT_SIGNING=0
           [[ "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && REQUIRE_PERSISTENT_SIGNING=1
           APP_BUILD="$TB_BUILD" TARGETBRIDGE_REQUIRE_PERSISTENT_SIGNING="$REQUIRE_PERSISTENT_SIGNING" ./scripts/build_tbreceiver_c_app.sh
+          # Built for the intended processor (also when built on another one).
+          file "../build/TargetBridge Receiver.app/Contents/MacOS/TargetBridgeReceiver" | grep -q "${{ matrix.arch }}"
 
       - name: Zip App Bundle
         run: |
           cd build
-          zip -r TargetBridge-Receiver-${{ matrix.arch }}.app.zip "TargetBridge Receiver.app"
+          zip -ry TargetBridge-Receiver-${{ matrix.label }}.app.zip "TargetBridge Receiver.app"
 
       - name: Generate build provenance attestation
         uses: actions/attest@v4
         with:
-          subject-path: build/TargetBridge-Receiver-${{ matrix.arch }}.app.zip
+          subject-path: build/TargetBridge-Receiver-${{ matrix.label }}.app.zip
 
       - name: Upload Receiver Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: TargetBridge-Receiver-${{ matrix.arch }}.app.zip
-          path: build/TargetBridge-Receiver-${{ matrix.arch }}.app.zip
+          name: TargetBridge-Receiver-${{ matrix.label }}.app.zip
+          path: build/TargetBridge-Receiver-${{ matrix.label }}.app.zip
           retention-days: 1
 
   publish-release:
@@ -138,17 +189,12 @@ jobs:
           name: TargetBridge-arm64.app.zip
           path: ./artifacts
 
-      - name: Download Receiver Artifact (x86_64)
+      - name: Download Receiver Artifacts
         uses: actions/download-artifact@v8
         with:
-          name: TargetBridge-Receiver-x86_64.app.zip
+          pattern: TargetBridge-Receiver-*.app.zip
           path: ./artifacts
-
-      - name: Download Receiver Artifact (arm64)
-        uses: actions/download-artifact@v8
-        with:
-          name: TargetBridge-Receiver-arm64.app.zip
-          path: ./artifacts
+          merge-multiple: true
 
       - name: Create Draft Release
         env:
@@ -157,8 +203,9 @@ jobs:
           gh release create "${{ github.ref_name }}" \
             ./artifacts/TargetBridge-x86_64.app.zip \
             ./artifacts/TargetBridge-arm64.app.zip \
-            ./artifacts/TargetBridge-Receiver-x86_64.app.zip \
-            ./artifacts/TargetBridge-Receiver-arm64.app.zip \
+            ./artifacts/TargetBridge-Receiver-AppleSilicon-macOS15-Sequoia-and-later.app.zip \
+            ./artifacts/TargetBridge-Receiver-Intel-macOS15-Sequoia-and-later.app.zip \
+            ./artifacts/TargetBridge-Receiver-Intel-macOS10.14-Mojave-and-later.app.zip \
             --title "TargetBridge ${{ github.ref_name }}" \
             --draft \
             --generate-notes

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import AVFoundation
 import Combine
 import Foundation
 import Network
@@ -38,6 +39,11 @@ struct TBLocalLinkInterface: Identifiable, Hashable {
     }
 }
 
+/// Audio driver buttons in Settings.
+enum TBAudioDriverAction: Equatable {
+    case install, remove, restart
+}
+
 @MainActor
 final class TBDisplaySenderService: ObservableObject {
     static let shared = TBDisplaySenderService()
@@ -60,6 +66,26 @@ final class TBDisplaySenderService: ObservableObject {
     }
     @Published var showsMenuBarIcon = TBMenuBarIconPreference.load() {
         didSet { TBMenuBarIconPreference.save(showsMenuBarIcon) }
+    }
+    /// Standard, Background or Faceless (see `TBAppPresentation`).
+    @Published var appPresentation: TBAppPresentation = .load() {
+        didSet {
+            UserDefaults.standard.set(appPresentation.rawValue, forKey: TBAppPresentation.defaultsKey)
+            TBAppPresentationController.apply(appPresentation)
+        }
+    }
+    /// Background always shows the menu bar icon, Faceless never; Standard
+    /// follows "Show icon in top bar".
+    var menuBarIconVisible: Bool {
+        Self.menuBarIconVisible(presentation: appPresentation, showsMenuBarIcon: showsMenuBarIcon)
+    }
+
+    static func menuBarIconVisible(presentation: TBAppPresentation, showsMenuBarIcon: Bool) -> Bool {
+        switch presentation {
+        case .standard: return showsMenuBarIcon
+        case .background: return true
+        case .faceless: return false
+        }
     }
     @Published var largeCursor: Bool = UserDefaults.standard.bool(forKey: "fd.tbdisplaysender.largeCursor") {
         didSet {
@@ -105,6 +131,24 @@ final class TBDisplaySenderService: ObservableObject {
             objectWillChange.send()
         }
     }
+    @Published var defaultAudioSource: TBAudioSource = UserDefaults.standard
+        .string(forKey: "fd.tbdisplaysender.defaultAudioSource")
+        .flatMap(TBAudioSource.init(rawValue:)) ?? .systemCapture {
+        didSet {
+            UserDefaults.standard.set(defaultAudioSource.rawValue, forKey: "fd.tbdisplaysender.defaultAudioSource")
+            objectWillChange.send()
+        }
+    }
+    @Published private(set) var audioDriverInstalled = TBAudioDriverInstaller.isInstalled
+    @Published private(set) var audioDriverBusy = false
+    /// What the audio driver buttons are doing, then what they did; shown
+    /// under the buttons (install and remove restart macOS audio).
+    @Published private(set) var audioDriverAction: TBAudioDriverAction?
+    @Published private(set) var audioDriverDone: TBAudioDriverAction?
+    @Published private(set) var audioDriverError: String?
+    @Published private(set) var audioDeviceName: String?
+    @Published private(set) var audioDeviceRenameFailed = false
+    private let brightnessKeyController = TBBrightnessKeyController()
     private var userQuitPending = false
     private var sessionCancellables: [UUID: AnyCancellable] = [:]
     private let receiverDiscovery = TBReceiverDiscovery()
@@ -153,20 +197,60 @@ final class TBDisplaySenderService: ObservableObject {
         showingPermissionAssistant = !CGPreflightScreenCaptureAccess()
     }
 
-    func requestScreenRecordingPermission() {
-        _ = CGRequestScreenCaptureAccess()
+    /// macOS shows its permission prompt only the first time an app asks;
+    /// after that the request calls return without doing anything. So the
+    /// first "Allow" asks macOS, every later one opens the matching page in
+    /// System Settings.
+    private func requestPermission(_ name: String, pane: String, request: () -> Void) {
+        let key = "fd.tbdisplaysender.permissionRequested.\(name)"
+        let askedBefore = UserDefaults.standard.bool(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        request()
+        if askedBefore { openPrivacySettings(pane) }
         refreshPrivacyPermissions()
+    }
+
+    private func openPrivacySettings(_ pane: String) {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func requestScreenRecordingPermission() {
+        requestPermission("screenRecording", pane: "Privacy_ScreenCapture") {
+            _ = CGRequestScreenCaptureAccess()
+        }
     }
 
     func requestAccessibilityPermission() {
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-        refreshPrivacyPermissions()
+        requestPermission("accessibility", pane: "Privacy_Accessibility") {
+            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
     }
 
     func requestInputMonitoringPermission() {
-        _ = CGRequestListenEventAccess()
-        refreshPrivacyPermissions()
+        requestPermission("inputMonitoring", pane: "Privacy_ListenEvent") {
+            _ = CGRequestListenEventAccess()
+        }
+    }
+
+    /// Audio: reading the TargetBridge Audio device counts as microphone
+    /// access for macOS. Asked here so it isn't a surprise at stream start.
+    var microphoneAccessGranted: Bool {
+        AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    }
+
+    func requestMicrophonePermission() {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { @Sendable _ in
+                Task { @MainActor in TBDisplaySenderService.shared.refreshPrivacyPermissions() }
+            }
+        case .authorized:
+            refreshPrivacyPermissions()
+        default:
+            openPrivacySettings("Privacy_Microphone")
+        }
     }
 
     func openScreenRecordingSettings() {
@@ -176,15 +260,43 @@ final class TBDisplaySenderService: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
+    /// Quits and opens the app again, so macOS applies a permission that was
+    /// just granted. Asking LaunchServices to open the app while it runs only
+    /// activates this copy, so a small helper waits for this process to end
+    /// (at most 30 s) and then opens the app with its window shown.
     func restartAfterPermissionChange() {
-        let appURL = URL(fileURLWithPath: Bundle.main.bundlePath)
-        NSWorkspace.shared.openApplication(at: appURL, configuration: .init()) { _, error in
-            guard error == nil else { return }
-            DispatchQueue.main.async {
-                NSApp.terminate(nil)
-            }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = ["-c", Self.relaunchScript,
+                            "relaunch", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath]
+        do {
+            try helper.run()
+        } catch {
+            NSLog("[TargetBridge] restart helper failed: \(error)")
+            return
+        }
+        // The permission window is a sheet; AppKit holds off quitting while a
+        // sheet is open, so the app only quit once it was closed. Close it
+        // (and any other sheet) first, then quit.
+        showingPermissionAssistant = false
+        for window in NSApp.windows {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            NSApp.terminate(nil)
         }
     }
+
+    /// $1: the PID to wait for, $2: the app to open.
+    static let relaunchScript = """
+        i=0
+        while kill -0 "$1" 2>/dev/null; do
+          i=$((i + 1))
+          [ "$i" -gt 150 ] && exit 0
+          sleep 0.2
+        done
+        exec /usr/bin/open "$2" --args \(TBAppPresentationController.showWindowArgument)
+        """
 
     var anyConnected: Bool {
         sessions.contains { $0.isConnected || $0.isStreaming }
@@ -226,6 +338,10 @@ final class TBDisplaySenderService: ObservableObject {
         isAddonCapabilityEnabled(.audioRelay)
     }
 
+    var audioOutputDeviceAvailable: Bool {
+        audioRelayAvailable && isAddonCapabilityEnabled(.audioOutputDevice)
+    }
+
     var inputDockstationAvailable: Bool {
         isAddonCapabilityEnabled(.inputDockstation)
     }
@@ -262,8 +378,8 @@ final class TBDisplaySenderService: ObservableObject {
             receiverAddress: session.receiverIP.trimmingCharacters(in: .whitespacesAndNewlines),
             receiverProfileAvailable: session.receiverSupportsHEVCDecodeHint != nil,
             receiverSupportsHEVC: session.receiverSupportsHEVCDecodeHint,
-            requiresHEVC: session.codecPreference == .hevc || (
-                session.codecPreference == .automatic && session.capturePreset.codecName == "HEVC"
+            requiresHEVC: session.effectiveCodecPreference == .hevc || (
+                session.effectiveCodecPreference == .automatic && session.capturePreset.codecName == "HEVC"
             ),
             cableRate: session.cableTestResult,
             requiresSenderInputMonitoring: role == .senderMaster,
@@ -285,6 +401,7 @@ final class TBDisplaySenderService: ObservableObject {
             preventDisplaySleep: preventDisplaySleep,
             autoRestartOnWake: autoRestartOnWake,
             audioEnabled: audioEnabled,
+            audioSource: defaultAudioSource,
             verboseDisplayLogging: verboseDisplayLogging
         )
         if let previous = sessions.last {
@@ -306,6 +423,7 @@ final class TBDisplaySenderService: ObservableObject {
 
     func removeSession(_ session: TBDisplaySenderSession) {
         guard sessions.count > 1 else { return }
+        TBSessionSettingsWindows.shared.close(session.id)
         session.stop()
         sessions.removeAll { $0.id == session.id }
         sessionCancellables.removeValue(forKey: session.id)
@@ -379,6 +497,11 @@ final class TBDisplaySenderService: ObservableObject {
         var capturePreset: String
         var captureSource: String
         var audioEnabled: Bool
+        var audioSource: String?
+        var selectsAudioOutputOnConnect: Bool?
+        var customName: String?
+        var customDisplayName: String?
+        var autoConnect: Bool?
         var brightness: Double
         var inputGestureMode: String
         var volume: Double?
@@ -386,6 +509,15 @@ final class TBDisplaySenderService: ObservableObject {
         var inputBindings: [TBInputBinding]?
         var matchRenderToStream: Bool?
         var codecPreference: String?
+        /// Read only: the compression picked within one of the earlier
+        /// uncompressed stream profiles (now the session's compression).
+        var profileCodecPreference: String?
+        var parallelStreams: Bool?
+        var keepAlive: Bool?
+        var colorSpace: String?
+        /// Read only: the low-latency switch of a build before the latency menu.
+        var lowLatencyEncoding: Bool?
+        var latencyMode: String?
     }
 
     private var lastPersistedData: Data?
@@ -415,13 +547,24 @@ final class TBDisplaySenderService: ObservableObject {
                 capturePreset: session.capturePreset.rawValue,
                 captureSource: session.captureSource.rawValue,
                 audioEnabled: session.audioEnabled,
+                audioSource: session.audioSource.rawValue,
+                selectsAudioOutputOnConnect: session.selectsAudioOutputOnConnect,
+                customName: session.customName,
+                customDisplayName: session.customDisplayName,
+                autoConnect: session.autoConnect,
                 brightness: session.brightness,
                 inputGestureMode: session.inputGestureMode.rawValue,
                 volume: session.volume,
                 inputControlRole: session.inputControlRole.rawValue,
                 inputBindings: session.inputBindings,
                 matchRenderToStream: session.matchRenderToStream,
-                codecPreference: session.codecPreference.rawValue
+                codecPreference: session.codecPreference.rawValue,
+                profileCodecPreference: nil,
+                parallelStreams: session.parallelStreams,
+                keepAlive: session.keepAlive,
+                colorSpace: session.colorSpacePreference.rawValue,
+                lowLatencyEncoding: nil,
+                latencyMode: session.latencyMode.rawValue
             )
         }
         guard let data = try? JSONEncoder().encode(configs) else { return }
@@ -506,11 +649,33 @@ final class TBDisplaySenderService: ObservableObject {
             from: config.audioEnabled,
             repairPending: !UserDefaults.standard.bool(forKey: Self.audioPreferenceRepairKey)
         )
+        session.audioSource = config.audioSource
+            .flatMap(TBAudioSource.init(rawValue:))
+            ?? defaultAudioSource
+        session.selectsAudioOutputOnConnect = config.selectsAudioOutputOnConnect ?? false
+        session.customName = config.customName ?? ""
+        session.customDisplayName = config.customDisplayName ?? ""
+        session.autoConnect = config.autoConnect ?? false
         session.brightness = config.brightness
         session.volume = config.volume ?? 0.5
         session.matchRenderToStream = config.matchRenderToStream ?? false
         session.codecPreference = config.codecPreference
             .flatMap(TBDisplayCodecPreference.init(rawValue:))
+            ?? .automatic
+        // Earlier uncompressed stream profiles (e.g. "5K 60 LZ4") chose the
+        // compression themselves; that becomes the session's compression.
+        if let legacy = TBDisplayCapturePreset.legacyProfiles[config.capturePreset],
+           let profileCodec = legacy.codec {
+            session.codecPreference = config.profileCodecPreference
+                .flatMap(TBDisplayCodecPreference.init(rawValue:))
+                ?? profileCodec
+        }
+        session.parallelStreams = config.parallelStreams ?? true
+        session.keepAlive = config.keepAlive ?? false
+        session.latencyMode = config.latencyMode.flatMap(TBLatencyMode.init(rawValue:))
+            ?? (config.lowLatencyEncoding == true ? .low : .standard)
+        session.colorSpacePreference = config.colorSpace
+            .flatMap(TBVideoColorSpacePreference.init(rawValue:))
             ?? .automatic
     }
 
@@ -518,6 +683,7 @@ final class TBDisplaySenderService: ObservableObject {
         localInterfaces = detectLocalInterfaces()
         receiverDiscovery.refresh()
         normalizeSessionInterfaces()
+        reconcileDiscoveredReceivers(discoveredReceivers)
         objectWillChange.send()
     }
 
@@ -540,7 +706,14 @@ final class TBDisplaySenderService: ObservableObject {
     /// Bonjour can rediscover the same receiver with a new address after a
     /// cable reconnect or wake. Keep selected receivers on their active
     /// transport address, while leaving manually entered addresses untouched.
+    /// Receivers seen in the last discovery update; a receiver missing from it
+    /// counts as newly appeared (cable plugged in, receiver started).
+    private var presentReceiverIdentities: Set<String> = []
+
     private func reconcileDiscoveredReceivers(_ receivers: [TBDiscoveredReceiver]) {
+        let present = Set(receivers.map(\.stableIdentity))
+        let appeared = present.subtracting(presentReceiverIdentities)
+        presentReceiverIdentities = present
         for session in sessions where
             !session.selectedReceiverID.isEmpty &&
             !session.isConnected &&
@@ -557,12 +730,16 @@ final class TBDisplaySenderService: ObservableObject {
             session.receiverSupportsHEVCDecodeHint = receiver.supportsHEVCDecode
             session.receiverSupportsHEVCSoftwareDecodeHint = receiver.supportsHEVCSoftwareDecode
             restoreCodecPreference(for: receiver, to: session, defaultToAutomatic: false)
+            if appeared.contains(receiver.stableIdentity) {
+                session.connectBecauseReceiverAppeared()
+            }
         }
     }
 
     func setCodecPreference(_ preference: TBDisplayCodecPreference, for session: TBDisplaySenderSession) {
         guard !session.isConnected, !session.isStreaming else { return }
         session.codecPreference = preference
+        if preference.needsParallelStreams { session.parallelStreams = true }
         guard let key = receiverCodecPreferenceKey(for: session) else { return }
         var preferences = persistedCodecPreferences
         preferences[key] = preference.rawValue
@@ -615,7 +792,12 @@ final class TBDisplaySenderService: ObservableObject {
         }
     }
 
-    func applyDisplayProfile(_ profile: TBDisplayProfile, to session: TBDisplaySenderSession) {
+    /// Applies a display profile. Clicking one (`includeCompression`) sets
+    /// everything it was designed for, including compression, parallel
+    /// connections and colour space; restoring the remembered profile when a
+    /// Receiver is selected leaves the compression the user chose since.
+    func applyDisplayProfile(_ profile: TBDisplayProfile, to session: TBDisplaySenderSession,
+                             includeCompression: Bool = true) {
         guard !session.isConnected, !session.isStreaming else { return }
 
         let settings = profile.settings
@@ -624,6 +806,12 @@ final class TBDisplaySenderService: ObservableObject {
         session.matchRenderToStream = settings.matchRenderToStream
         if let audioEnabled = settings.audioEnabled {
             session.audioEnabled = audioEnabled
+        }
+        if includeCompression {
+            setCodecPreference(settings.codecPreference, for: session)
+            session.parallelStreams = settings.parallelStreams
+            session.colorSpacePreference = settings.colorSpacePreference
+            session.latencyMode = settings.latencyMode
         }
 
         guard let receiverKey = receiverProfileKey(for: session) else { return }
@@ -653,10 +841,15 @@ final class TBDisplaySenderService: ObservableObject {
             return
         }
 
-        applyDisplayProfile(profile, to: session)
+        applyDisplayProfile(profile, to: session, includeCompression: false)
     }
 
     func sessionTitle(for session: TBDisplaySenderSession) -> String {
+        let name = session.customName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? defaultSessionTitle(for: session) : name
+    }
+
+    func defaultSessionTitle(for session: TBDisplaySenderSession) -> String {
         let index = sessions.firstIndex(where: { $0.id == session.id }).map { $0 + 1 } ?? 0
         return TBDisplaySenderL10n.sessionTitle(language, index: index)
     }
@@ -687,6 +880,63 @@ final class TBDisplaySenderService: ObservableObject {
 
     func refreshAddons() {
         addonStore.refresh()
+    }
+
+    func refreshAudioDriverStatus() {
+        audioDriverInstalled = TBAudioDriverInstaller.isInstalled
+        audioDeviceName = TBAudioLoopbackCapture.deviceName()
+    }
+
+    func renameAudioDevice(to name: String) {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return }
+        audioDeviceRenameFailed = !TBAudioLoopbackCapture.renameDevice(to: trimmedName)
+        refreshAudioDriverStatus()
+    }
+
+    func installAudioDriver() {
+        guard let source = TBAudioDriverInstaller.bundledURL else { return }
+        runAudioDriverCommand(TBAudioDriverInstaller.installCommand(from: source), action: .install)
+    }
+
+    func removeAudioDriver() {
+        runAudioDriverCommand(TBAudioDriverInstaller.removeCommand, action: .remove)
+    }
+
+    /// Restarts macOS audio (coreaudiod) without changing the driver.
+    func restartMacAudio() {
+        runAudioDriverCommand(TBAudioDriverInstaller.restartCommand, action: .restart)
+    }
+
+    private func runAudioDriverCommand(_ command: String, action: TBAudioDriverAction) {
+        guard !audioDriverBusy else { return }
+        audioDriverBusy = true
+        audioDriverError = nil
+        audioDriverAction = action
+        audioDriverDone = nil
+        Task { @MainActor [weak self] in
+            var failure: String?
+            do {
+                try await TBAudioDriverInstaller.runAsAdministrator(command)
+            } catch {
+                failure = error.localizedDescription
+            }
+            guard let self else { return }
+            self.audioDriverError = failure
+            // coreaudiod needs a moment to come back (with the driver loaded):
+            // wait until the device appears / disappears, at most 8 s.
+            if failure == nil {
+                for _ in 0..<16 {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    let present = TBAudioLoopbackCapture.deviceName() != nil
+                    if (action == .remove) != present { break }
+                }
+            }
+            self.audioDriverBusy = false
+            self.audioDriverAction = nil
+            self.audioDriverDone = failure == nil ? action : nil
+            self.refreshAudioDriverStatus()
+        }
     }
 
     func openAddonsFolder() {
@@ -723,6 +973,11 @@ final class TBDisplaySenderService: ObservableObject {
 
     private func attachSession(_ session: TBDisplaySenderSession) {
         session.audioAddonAvailable = audioRelayAvailable
+        session.audioOutputDeviceAvailable = audioOutputDeviceAvailable
+        session.sessionTitleProvider = { [weak self, weak session] in
+            guard let self, let session else { return "" }
+            return self.sessionTitle(for: session)
+        }
         session.onRemoteSwitchRequest = { [weak self, weak session] direction in
             guard let self, let session else { return }
             self.switchReceiverMasterTarget(from: session, direction: direction)
@@ -800,6 +1055,32 @@ final class TBDisplaySenderService: ObservableObject {
         addonStore.isCapabilityEnabled(capability)
     }
 
+    func updateBrightnessKeyController() {
+        guard isAddonCapabilityEnabled(.brightnessKeys) else {
+            brightnessKeyController.stop()
+            return
+        }
+        brightnessKeyController.handler = { [weak self] key in
+            self?.handleBrightnessKey(key) ?? false
+        }
+        brightnessKeyController.start()
+    }
+
+    /// Keys over a TargetBridge display adjust that receiver. All others stay with macOS.
+    private func handleBrightnessKey(_ key: TBBrightnessKeyEvent) -> Bool {
+        guard let pointer = CGEvent(source: nil)?.location else { return false }
+        var displayID = kCGNullDirectDisplay
+        var count: UInt32 = 0
+        guard CGGetDisplaysWithPoint(pointer, 1, &displayID, &count) == .success, count > 0,
+              let session = sessions.first(where: { $0.isShowing(displayID: displayID) }) else {
+            return false
+        }
+        if key.isPressed {
+            session.stepBrightness(increase: key.isIncrease)
+        }
+        return true
+    }
+
     private func normalizeAddonState() {
         let networkLinkEnabled = isAddonCapabilityEnabled(.networkLink)
         let audioEnabled = audioRelayAvailable
@@ -807,6 +1088,7 @@ final class TBDisplaySenderService: ObservableObject {
 
         for session in sessions {
             session.audioAddonAvailable = audioEnabled
+            session.audioOutputDeviceAvailable = audioOutputDeviceAvailable
             if !networkLinkEnabled, session.transportKind == .networkLink {
                 session.transportKind = .thunderboltBridge
             }
@@ -817,6 +1099,7 @@ final class TBDisplaySenderService: ObservableObject {
         }
 
         normalizeSessionInterfaces()
+        updateBrightnessKeyController()
         updateInputRelayController()
         sessions.forEach { $0.updateInputControlMode() }
     }

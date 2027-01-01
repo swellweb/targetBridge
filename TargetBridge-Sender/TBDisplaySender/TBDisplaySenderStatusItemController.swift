@@ -34,7 +34,20 @@ final class TBDisplaySenderStatusItemController: NSObject {
             .sink { [weak self] isVisible in
                 guard let self, self.hasActivated else { return }
                 // @Published emits before the stored service property changes.
-                self.syncVisibility(isVisible)
+                self.syncVisibility(TBDisplaySenderService.menuBarIconVisible(
+                    presentation: self.service.appPresentation,
+                    showsMenuBarIcon: isVisible
+                ))
+            }
+            .store(in: &cancellables)
+
+        service.$appPresentation
+            .sink { [weak self] presentation in
+                guard let self, self.hasActivated else { return }
+                self.syncVisibility(TBDisplaySenderService.menuBarIconVisible(
+                    presentation: presentation,
+                    showsMenuBarIcon: self.service.showsMenuBarIcon
+                ))
             }
             .store(in: &cancellables)
 
@@ -56,7 +69,7 @@ final class TBDisplaySenderStatusItemController: NSObject {
     func activate() {
         guard !hasActivated else { return }
         hasActivated = true
-        syncVisibility(service.showsMenuBarIcon)
+        syncVisibility(service.menuBarIconVisible)
     }
 
     private func syncVisibility(_ isVisible: Bool) {
@@ -219,7 +232,10 @@ final class TBDisplaySenderStatusItemController: NSObject {
             keyEquivalent: ""
         )
         hideItem.target = self
-        menu.addItem(hideItem)
+        // Background mode always shows the icon; hiding it is Faceless mode.
+        if service.appPresentation == .standard {
+            menu.addItem(hideItem)
+        }
 
         menu.addItem(.separator())
 
@@ -373,10 +389,7 @@ final class TBDisplaySenderStatusItemController: NSObject {
     @objc
     private func showMainWindow() {
         runAfterMenuDismissal {
-            NSApp.activate(ignoringOtherApps: true)
-            for window in NSApp.windows {
-                window.makeKeyAndOrderFront(nil)
-            }
+            TBAppPresentationController.showMainWindow()
         }
     }
 

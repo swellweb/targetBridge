@@ -4,7 +4,9 @@ require 'tmpdir'
 root = File.expand_path('..', __dir__)
 source_dir = File.join(root, 'TargetBridge-Receiver/TBReceiverC/src')
 source = File.read(File.join(source_dir, 'main.c'))
-function = source[/(?:struct tb_drain_budget \{|static int drain_socket\()[\s\S]*?(?=\nstatic void write_be32)/]
+# The drain helpers up to drain_socket (which wraps the drain_fd shared with the
+# parallel data connections).
+function = source[/(?:struct tb_drain_budget \{|static int drain_socket\()[\s\S]*?(?=\n\/\* ---- Parallel data streams|\nstatic void write_be32)/]
 abort 'Production drain_socket not found' unless function
 fixture = <<~C
   #include "net.h"
@@ -15,7 +17,7 @@ fixture = <<~C
   #include <string.h>
   #include <sys/types.h>
   #define TB_DRAIN_BUDGET_MS 8
-  struct app { int client_fd, close_requested; struct tb_parser parser; };
+  struct app { int client_fd, close_requested; struct tb_parser parser; uint64_t stats_bytes; };
   static uint64_t clock_ms;
   static int reads, packets, mode;
   static uint64_t now_ms(void) { return clock_ms; }

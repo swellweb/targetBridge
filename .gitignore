@@ -22,7 +22,12 @@ test_net_parser
 test_parser_yield
 test_input_queue
 test_idle_watchdog
+test_connection_log
 test_receiver_profile
 test_status_layout
 test_monitor_shield
 *.dSYM/
+test_receive_buffer
+test_signin_policy
+test_dpcm
+test_color_space

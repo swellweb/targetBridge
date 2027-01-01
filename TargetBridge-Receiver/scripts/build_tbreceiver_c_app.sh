@@ -8,9 +8,10 @@ BUILD_DIR="${REPO_ROOT}/build"
 APP_DIR="${BUILD_DIR}/TargetBridge Receiver.app"
 BIN_NAME="TargetBridgeReceiver"
 APP_NAME="TargetBridge Receiver"
-APP_VERSION="${APP_VERSION:-3.6.1-rc.2}"
+APP_VERSION="${APP_VERSION:-4.0}"
 STAMP="${APP_BUILD:-$(date +%Y%m%d%H%M%S)}"
-ARCH="$(uname -m)"
+# TARGETBRIDGE_ARCH builds for another processor (Apple Silicon on Intel).
+ARCH="${TARGETBRIDGE_ARCH:-$(uname -m)}"
 ICONSET_DIR="$(mktemp -d)"
 ICON_FILE="${ROOT}/TargetBridgeAssets/Assets.xcassets/AppIcon.appiconset/icon_1024.png"
 ICNS_PATH="${APP_DIR}/Contents/Resources/TargetBridgeReceiver.icns"
@@ -30,7 +31,7 @@ fi
 
 cd "$ROOT/TBReceiverC"
 make clean
-make APP_VERSION="${APP_VERSION}" APP_BUILD="$STAMP"
+make APP_VERSION="${APP_VERSION}" APP_BUILD="$STAMP" ARCH="$ARCH"
 
 mkdir -p "$BUILD_DIR"
 rm -rf "$APP_DIR"
@@ -50,11 +51,15 @@ if ! command -v dylibbundler &>/dev/null; then
   echo "Installing dylibbundler..."
   brew install dylibbundler
 fi
-dylibbundler -od -b \
+# A build with our own libraries (build_receiver_deps.sh) names their folder, so
+# dylibbundler never stops to ask for one.
+DYLIBBUNDLER_SEARCH=()
+[[ -n "${TARGETBRIDGE_LIBRARY_DIR:-}" ]] && DYLIBBUNDLER_SEARCH=(-s "$TARGETBRIDGE_LIBRARY_DIR")
+dylibbundler -od -b "${DYLIBBUNDLER_SEARCH[@]}" \
   -x "$APP_DIR/Contents/MacOS/$BIN_NAME" \
   -d "$APP_DIR/Contents/Frameworks/" \
   -p @executable_path/../Frameworks/ \
-  >/dev/null 2>&1
+  >/dev/null 2>&1 </dev/null
 
 SDL2_IN_APP="$(find "$APP_DIR/Contents/Frameworks" -type f -name 'libSDL2*.dylib' -print -quit)"
 if [[ -n "$SDL2_IN_APP" ]] && strings -a "$SDL2_IN_APP" | grep -q 'libSDL3'; then

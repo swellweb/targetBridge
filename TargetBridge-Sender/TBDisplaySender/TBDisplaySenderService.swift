@@ -22,176 +22,187 @@ enum TBVideoQueueBudget {
     }
 }
 
-enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
-    case standard1080p
-    case smooth1080p60
-    case standard1440p
-    case smooth1440p60
-    case smooth1800p60
-    case crisp2160p60
-    case retina4k60
-    case native5k
-    case native5k60Experimental
+/// The picture size the Sender streams, named like the displays that have it.
+enum TBStreamResolution: String, CaseIterable, Identifiable, Codable {
+    case fullHD
+    case qhd
+    case qhdPlus
+    case uhd4K
+    case retina4K
+    case retina5K
 
     var id: String { rawValue }
 
-    var title: String {
-        switch self {
-        case .standard1080p:
-            return "Full HD"
-        case .smooth1080p60:
-            return "Full HD 60"
-        case .standard1440p:
-            return "Standard"
-        case .smooth1440p60:
-            return "Smooth"
-        case .smooth1800p60:
-            return "Smooth+"
-        case .crisp2160p60:
-            return "Crisp"
-        case .retina4k60:
-            return "Retina 4K"
-        case .native5k:
-            return "5K"
-        case .native5k60Experimental:
-            return "5K 60 Experimental"
-        }
-    }
-
-    var description: String {
-        switch self {
-        case .standard1080p:
-            return "1920 × 1080"
-        case .smooth1080p60:
-            return "1920 × 1080 @ 60"
-        case .standard1440p:
-            return "2560 × 1440"
-        case .smooth1440p60:
-            return "2560 × 1440 @ 60"
-        case .smooth1800p60:
-            return "3200 × 1800 @ 60"
-        case .crisp2160p60:
-            return "3840 × 2160 @ 60"
-        case .retina4k60:
-            return "4096 × 2304 @ 60"
-        case .native5k:
-            return "5120 × 2880 @ 48"
-        case .native5k60Experimental:
-            return "5120 × 2880 @ 60"
-        }
-    }
-
     var width: Int {
         switch self {
-        case .standard1080p, .smooth1080p60:
-            return 1920
-        case .standard1440p, .smooth1440p60:
-            return 2560
-        case .smooth1800p60:
-            return 3200
-        case .crisp2160p60:
-            return 3840
-        case .retina4k60:
-            return 4096
-        case .native5k, .native5k60Experimental:
-            return 5120
+        case .fullHD: return 1920
+        case .qhd: return 2560
+        case .qhdPlus: return 3200
+        case .uhd4K: return 3840
+        case .retina4K: return 4096
+        case .retina5K: return 5120
         }
     }
 
     var height: Int {
         switch self {
-        case .standard1080p, .smooth1080p60:
-            return 1080
-        case .standard1440p, .smooth1440p60:
-            return 1440
-        case .smooth1800p60:
-            return 1800
-        case .crisp2160p60:
-            return 2160
-        case .retina4k60:
-            return 2304
-        case .native5k, .native5k60Experimental:
-            return 2880
+        case .fullHD: return 1080
+        case .qhd: return 1440
+        case .qhdPlus: return 1800
+        case .uhd4K: return 2160
+        case .retina4K: return 2304
+        case .retina5K: return 2880
         }
     }
 
-    var averageBitRate: Int {
+    /// Short name; the same in every language.
+    var name: String {
         switch self {
-        case .standard1080p:
-            return 20_000_000
-        case .smooth1080p60:
-            return 30_000_000
-        case .standard1440p:
-            return 36_000_000
-        case .smooth1440p60:
-            return 52_000_000
-        case .smooth1800p60:
-            return 78_000_000
-        case .crisp2160p60:
-            return 105_000_000
-        case .retina4k60:
-            return 120_000_000
-        case .native5k:
-            return 120_000_000
-        case .native5k60Experimental:
-            return 150_000_000
+        case .fullHD: return "Full HD"
+        case .qhd: return "QHD"
+        case .qhdPlus: return "QHD+"
+        case .uhd4K: return "4K UHD"
+        case .retina4K: return "Retina 4K"
+        case .retina5K: return "5K"
         }
     }
 
-    var codecName: String {
+    var sizeDescription: String { "\(width) × \(height)" }
+
+    /// Automatic H.264/HEVC bitrate at 60 Hz (Mbit/s), from the earlier stream
+    /// profiles; lower frame rates scale it down (`TBDisplayCapturePreset`).
+    var bitRateAt60Mbps: Int {
         switch self {
-        case .standard1080p, .smooth1080p60, .standard1440p, .smooth1440p60, .smooth1800p60:
-            return "H.264"
-        case .crisp2160p60, .retina4k60, .native5k, .native5k60Experimental:
-            return "HEVC"
+        case .fullHD: return 30
+        case .qhd: return 52
+        case .qhdPlus: return 78
+        case .uhd4K: return 105
+        case .retina4K: return 120
+        case .retina5K: return 150
+        }
+    }
+}
+
+/// What the Sender streams: resolution and frame rate. Every technical setting
+/// (including the H.264/HEVC bitrate) derives from these by the rules
+/// below, which reproduce the earlier fixed stream profiles (Full HD, Smooth,
+/// 5K, 5K 60 …) for their resolution and frame rate.
+struct TBDisplayCapturePreset: Equatable, Hashable {
+    var resolution: TBStreamResolution
+    /// One of `TBDisplayCapturePreset.frameRates`.
+    var frameRate: Int
+
+    init(resolution: TBStreamResolution, frameRate: Int) {
+        self.resolution = resolution
+        self.frameRate = Self.frameRates.contains(frameRate) ? frameRate : 60
+    }
+
+    /// Selectable frame rates. 24/48 suit film, 25/50 PAL video, 30/60 the
+    /// desktop; 48 is the recommended rate for 5K with HEVC.
+    static let frameRates = [24, 25, 30, 48, 50, 60]
+
+    // The earlier fixed stream profiles, as resolution and frame rate.
+    static let standard1080p = Self(resolution: .fullHD, frameRate: 30)
+    static let smooth1080p60 = Self(resolution: .fullHD, frameRate: 60)
+    static let standard1440p = Self(resolution: .qhd, frameRate: 30)
+    static let smooth1440p60 = Self(resolution: .qhd, frameRate: 60)
+    static let smooth1800p60 = Self(resolution: .qhdPlus, frameRate: 60)
+    static let crisp2160p60 = Self(resolution: .uhd4K, frameRate: 60)
+    static let retina4k60 = Self(resolution: .retina4K, frameRate: 60)
+    static let native5k = Self(resolution: .retina5K, frameRate: 48)
+    static let native5k60 = Self(resolution: .retina5K, frameRate: 60)
+
+    /// Every resolution and frame rate.
+    static var allCases: [Self] {
+        TBStreamResolution.allCases.flatMap { resolution in
+            frameRates.map { Self(resolution: resolution, frameRate: $0) }
         }
     }
 
+    /// Earlier profile names (saved sessions, automation): resolution and frame
+    /// rate, plus the compression the uncompressed profiles stood for.
+    static let legacyProfiles: [String: (preset: TBDisplayCapturePreset, codec: TBDisplayCodecPreference?)] = [
+        "standard1080p": (standard1080p, nil),
+        "smooth1080p60": (smooth1080p60, nil),
+        "standard1440p": (standard1440p, nil),
+        "smooth1440p60": (smooth1440p60, nil),
+        "smooth1800p60": (smooth1800p60, nil),
+        "crisp2160p60": (crisp2160p60, nil),
+        "retina4k60": (retina4k60, nil),
+        "native5k": (native5k, nil),
+        "native5k60Experimental": (native5k60, nil),
+        "native5k60Uncompressed": (native5k60, .uncompressed),
+        "native5k60UncompressedLZ4": (native5k60, .uncompressedLZ4),
+        "native5k60Enhanced10Bit": (native5k60, .uncompressedEnhanced),
+        "native5k60Full10Bit": (native5k60, .uncompressedFull10Bit),
+        "native5k60DPCM": (native5k60, .losslessDPCM)
+    ]
+
+    /// "retina5K@48"
+    var rawValue: String {
+        "\(resolution.rawValue)@\(frameRate)"
+    }
+
+    /// Reads `rawValue`, or an earlier profile name.
+    init?(rawValue: String) {
+        if let legacy = Self.legacyProfiles[rawValue] {
+            self = legacy.preset
+            return
+        }
+        let parts = rawValue.split(separator: "@", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let resolution = TBStreamResolution(rawValue: parts[0]) else { return nil }
+        let rateParts = parts[1].split(separator: "/", maxSplits: 1).map(String.init)
+        // A "/<Mbit/s>" suffix from a short-lived fixed-bitrate setting is ignored.
+        guard let frameRate = Int(rateParts[0]), Self.frameRates.contains(frameRate) else { return nil }
+        self.init(resolution: resolution, frameRate: frameRate)
+    }
+
+    var width: Int { resolution.width }
+    var height: Int { resolution.height }
+
+    /// "5K 48 Hz"; the same in every language.
+    var title: String { "\(resolution.name) \(frameRate) Hz" }
+
+    /// "5120 × 2880 @ 48"
+    var description: String { "\(resolution.sizeDescription) @ \(frameRate)" }
+
+    /// High-frame-rate 5K: the setting that needs the tuned encoder below.
+    private var isHighRate5K: Bool { resolution == .retina5K && frameRate >= 50 }
+
+    /// H.264/HEVC target bitrate: the earlier profiles' 60 Hz value, scaled
+    /// down for lower frame rates (Full HD 30 = 20, QHD 30 = 35, 5K 48 = 120
+    /// Mbit/s). A target for the encoder, not a limit of the connection.
+    var automaticBitRateMbps: Int {
+        let factor: Double
+        switch frameRate {
+        case 50...: factor = frameRate == 60 ? 1.0 : 0.9
+        case 48: factor = 0.8
+        case 30: factor = 0.68
+        default: factor = 0.6
+        }
+        return max(1, Int((Double(resolution.bitRateAt60Mbps) * factor).rounded()))
+    }
+
+    var averageBitRate: Int { automaticBitRateMbps * 1_000_000 }
+
+    /// H.264 up to QHD+, HEVC from 4K on.
     var codecType: CMVideoCodecType {
-        switch self {
-        case .standard1080p, .smooth1080p60, .standard1440p, .smooth1440p60, .smooth1800p60:
-            return kCMVideoCodecType_H264
-        case .crisp2160p60, .retina4k60, .native5k, .native5k60Experimental:
-            return kCMVideoCodecType_HEVC
-        }
+        width >= 3840 ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264
     }
+
+    var codecName: String { codecType == kCMVideoCodecType_HEVC ? "HEVC" : "H.264" }
 
     var queueDepth: Int {
         if let envVal = ProcessInfo.processInfo.environment["QD"], let parsed = Int(envVal) {
             return parsed
         }
-        switch self {
-        case .standard1080p, .standard1440p:
-            return 3
-        case .smooth1080p60, .smooth1440p60, .smooth1800p60, .crisp2160p60, .retina4k60,
-             .native5k, .native5k60Experimental:
-            // Five surfaces protect WindowServer from starvation during
-            // high-frame-rate 4K capture while the serial pipeline prevents an
-            // application-side frame backlog.
-            return 5
-        }
+        // Five surfaces protect WindowServer from starvation during
+        // high-frame-rate 4K capture while the serial pipeline prevents an
+        // application-side frame backlog.
+        return frameRate > 30 ? 5 : 3
     }
 
-    var expectedFrameRate: Int {
-        switch self {
-        case .standard1080p:
-            return 30
-        case .smooth1080p60:
-            return 60
-        case .standard1440p:
-            return 30
-        case .smooth1440p60:
-            return 60
-        case .smooth1800p60:
-            return 60
-        case .crisp2160p60, .retina4k60:
-            return 60
-        case .native5k:
-            return 48
-        case .native5k60Experimental:
-            return 60
-        }
-    }
+    var expectedFrameRate: Int { frameRate }
 
     /// ScreenCaptureKit treats `minimumFrameInterval` as a throttle rather than
     /// a target cadence. Requesting headroom avoids losing refreshes to scheduler
@@ -200,49 +211,19 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
         expectedFrameRate >= 48 ? expectedFrameRate * 2 : expectedFrameRate
     }
 
-    var maxKeyFrameInterval: Int {
-        switch self {
-        case .standard1080p, .smooth1080p60:
-            return 60
-        case .standard1440p:
-            return 60
-        case .smooth1440p60:
-            return 60
-        case .smooth1800p60:
-            return 60
-        case .crisp2160p60, .retina4k60:
-            return 60
-        case .native5k:
-            return 48
-        case .native5k60Experimental:
-            // See maxKeyFrameIntervalDuration.
-            return 240
-        }
-    }
+    /// A keyframe every 2 s up to 30 Hz, every second above. High-rate 5K: one
+    /// every 4 s (see maxKeyFrameIntervalDuration).
+    var maxKeyFrameInterval: Int { frameRate * maxKeyFrameIntervalDuration }
 
     var maxKeyFrameIntervalDuration: Int {
-        switch self {
-        case .standard1080p:
-            return 2
-        case .smooth1080p60:
-            return 1
-        case .standard1440p:
-            return 2
-        case .smooth1440p60:
-            return 1
-        case .smooth1800p60, .crisp2160p60, .retina4k60:
-            return 1
-        case .native5k:
-            return 1
-        case .native5k60Experimental:
-            // A 5K IDR is several times the size of a P-frame and costs the
-            // receiver several frame budgets to transfer, decode and upload.
-            // One per second produced a regular once-a-second hitch at 60 fps.
-            // The link is reliable TCP and the sender never drops a frame
-            // after encoding, so periodic IDRs only bound recovery time;
-            // every new session still starts on an IDR.
-            return 4
-        }
+        // A 5K IDR is several times the size of a P-frame and costs the
+        // receiver several frame budgets to transfer, decode and upload.
+        // One per second produced a regular once-a-second hitch at 60 fps.
+        // The link is reliable TCP and the sender never drops a frame
+        // after encoding, so periodic IDRs only bound recovery time;
+        // every new session still starts on an IDR.
+        if isHighRate5K { return 4 }
+        return frameRate > 30 ? 1 : 2
     }
 
     /// Optional hard ceiling on the encoder's output rate, applied through
@@ -252,23 +233,10 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
     /// 5K60 pushes receiver decode past its frame budget exactly when the
     /// picture is busiest.
     var peakBitRate: Int? {
-        switch self {
-        case .native5k60Experimental:
-            return averageBitRate * 3 / 2
-        case .standard1080p, .smooth1080p60, .standard1440p, .smooth1440p60, .smooth1800p60,
-             .crisp2160p60, .retina4k60, .native5k:
-            return nil
-        }
+        isHighRate5K ? averageBitRate * 3 / 2 : nil
     }
 
-    var prioritizeSpeed: Bool {
-        switch self {
-        case .standard1080p, .standard1440p:
-            return false
-        case .smooth1080p60, .smooth1440p60, .smooth1800p60, .crisp2160p60, .retina4k60, .native5k, .native5k60Experimental:
-            return true
-        }
-    }
+    var prioritizeSpeed: Bool { frameRate > 30 }
 
     var maxPendingVideoPackets: Int {
         if let envVal = ProcessInfo.processInfo.environment["MPVP"], let parsed = Int(envVal) {
@@ -277,23 +245,9 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
         return 3
     }
 
-    var maxFrameDelayCount: Int {
-        switch self {
-        case .standard1080p, .standard1440p:
-            return 1
-        case .smooth1080p60, .smooth1440p60, .smooth1800p60, .crisp2160p60, .retina4k60, .native5k, .native5k60Experimental:
-            return 0
-        }
-    }
+    var maxFrameDelayCount: Int { frameRate > 30 ? 0 : 1 }
 
-    var dropsBeforeEncodeWhenBacklogged: Bool {
-        switch self {
-        case .standard1080p, .standard1440p:
-            return false
-        case .smooth1080p60, .smooth1440p60, .smooth1800p60, .crisp2160p60, .retina4k60, .native5k, .native5k60Experimental:
-            return true
-        }
-    }
+    var dropsBeforeEncodeWhenBacklogged: Bool { frameRate > 30 }
 
     var maxInFlightEncodeFrames: Int {
         if let envVal = ProcessInfo.processInfo.environment["MIFEF"], let parsed = Int(envVal) {
@@ -303,28 +257,16 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
     }
 
     var captureResolution: SCCaptureResolutionType {
-        switch self {
-        case .standard1080p, .smooth1080p60, .standard1440p, .smooth1440p60, .smooth1800p60:
-            return .nominal
-        case .crisp2160p60, .retina4k60, .native5k, .native5k60Experimental:
-            return .best
-        }
+        width >= 3840 ? .best : .nominal
     }
 
+    /// The virtual display refreshes at a multiple of the stream: 48 Hz for
+    /// 24/48, 50 Hz for 25/50, otherwise 60 Hz.
     var virtualDisplayRefreshRate: Double {
-        switch self {
-        case .standard1080p, .smooth1080p60:
-            return 60
-        case .standard1440p:
-            return 60
-        case .smooth1440p60, .smooth1800p60:
-            return 60
-        case .crisp2160p60, .retina4k60:
-            return 60
-        case .native5k:
-            return 48
-        case .native5k60Experimental:
-            return 60
+        switch frameRate {
+        case 24, 48: return 48
+        case 25, 50: return 50
+        default: return 60
         }
     }
 
@@ -351,24 +293,16 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
         TBVirtualDisplayModeSize(width: width, height: height, isHiDPI: false)
     }
 
-    /// True for profiles that target a receiver panel of exactly this resolution,
-    /// with no extra pixels for a HiDPI backing store.
+    /// True for Full HD, which targets a receiver panel of exactly this
+    /// resolution, with no extra pixels for a HiDPI backing store.
     ///
     /// The receiver advertises a fixed 5120x2880 panel and a 2560x1440 HiDPI mode
     /// no matter what it is actually plugged into, so its profile cannot be used to
-    /// detect a non-Retina panel; the capture profile is the signal instead. A
-    /// 21.5-inch non-Retina iMac running the 1080p profiles wants a 1920x1080 1x
-    /// desktop: HiDPI would render the desktop at 960x540 and draw every control at
-    /// 2x, and the receiver's own 1440p default would rescale twice on the way out.
-    var rendersAtNativeScale: Bool {
-        switch self {
-        case .standard1080p, .smooth1080p60:
-            return true
-        case .standard1440p, .smooth1440p60, .smooth1800p60, .crisp2160p60, .retina4k60,
-             .native5k, .native5k60Experimental:
-            return false
-        }
-    }
+    /// detect a non-Retina panel; the stream resolution is the signal instead. A
+    /// 21.5-inch non-Retina iMac at Full HD wants a 1920x1080 1x desktop: HiDPI
+    /// would render the desktop at 960x540 and draw every control at 2x, and the
+    /// receiver's own 1440p default would rescale twice on the way out.
+    var rendersAtNativeScale: Bool { resolution == .fullHD }
 }
 
 /// A zero-buffer frame-rate ceiling for capture callbacks. Deadlines advance on
@@ -416,13 +350,246 @@ enum TBDisplayCodecPreference: String, CaseIterable, Identifiable, Codable {
     case automatic
     case h264
     case hevc
+    /// Raw NV12 frames. Falls back to automatic if the receiver lacks support.
+    case uncompressed
+    /// Raw NV12 frames compressed losslessly with LZ4. Sent like
+    /// `uncompressed` (without LZ4) to receivers that cannot decode it.
+    case uncompressedLZ4
+    /// LZ4 plus 10-bit capture dithered to 8 bit on the GPU and parallel data
+    /// streams. Each part falls back on its own if the receiver or the GPU
+    /// cannot use it.
+    case uncompressedEnhanced
+    /// Full 10-bit RGB, 4 bytes per pixel, with LZ4 and parallel data streams.
+    /// About 30 frames per second at 5K. Falls back to `uncompressedEnhanced`
+    /// if the receiver cannot show it.
+    case uncompressedFull10Bit
+    /// Whole frames in 10-bit RGB, losslessly compressed with tile-DPCM on the
+    /// GPU and decoded on the Receiver's GPU (upstream PR #201). Falls back to
+    /// `uncompressedFull10Bit` if the receiver cannot decode it.
+    case losslessDPCM
+    /// 10-bit capture dithered to 8-bit NV12, without LZ4.
+    case uncompressedDithered
+    /// Full 10-bit RGB without LZ4.
+    case uncompressedTenBit
+    /// Lossless DPCM of 8-bit RGB captures.
+    case losslessDPCM8Bit
 
+    var usesRawFrames: Bool {
+        switch self {
+        case .uncompressed, .uncompressedLZ4, .uncompressedEnhanced, .uncompressedFull10Bit, .losslessDPCM,
+             .uncompressedDithered, .uncompressedTenBit, .losslessDPCM8Bit: return true
+        case .automatic, .h264, .hevc: return false
+        }
+    }
+
+    var compressesRawFrames: Bool {
+        self == .uncompressedLZ4 || self == .uncompressedEnhanced || self == .uncompressedFull10Bit
+            || self == .losslessDPCM || self == .losslessDPCM8Bit
+    }
+
+    /// Sends whole frames as lossless DPCM (packet type 0x27).
+    var usesDPCM: Bool { self == .losslessDPCM || self == .losslessDPCM8Bit }
+
+    /// Full 10-bit RGB in the changed-rows modes.
+    var sendsFullTenBit: Bool { self == .uncompressedFull10Bit || self == .uncompressedTenBit }
+
+    /// Captured in 10-bit and dithered to 8-bit NV12 before sending.
+    var dithersTenBit: Bool { self == .uncompressedEnhanced || self == .uncompressedDithered }
+
+    /// The method and colour depth shown in the menus.
+    var method: TBCompressionMethod {
+        switch self {
+        case .automatic: return .automatic
+        case .h264: return .h264
+        case .hevc: return .hevc
+        case .uncompressed, .uncompressedDithered, .uncompressedTenBit: return .uncompressed
+        case .uncompressedLZ4, .uncompressedEnhanced, .uncompressedFull10Bit: return .lz4
+        case .losslessDPCM, .losslessDPCM8Bit: return .dpcm
+        }
+    }
+
+    var colorDepth: TBColorDepth {
+        switch self {
+        case .uncompressedDithered, .uncompressedEnhanced: return .tenBitDithered
+        case .uncompressedTenBit, .uncompressedFull10Bit, .losslessDPCM: return .tenBit
+        case .automatic, .h264, .hevc, .uncompressed, .uncompressedLZ4, .losslessDPCM8Bit: return .eightBit
+        }
+    }
+
+    /// The compression for a method and colour depth; nil where the method
+    /// can't carry that depth (H.264/HEVC/Automatic are 8-bit; DPCM has no
+    /// dithered variant).
+    static func make(method: TBCompressionMethod, depth: TBColorDepth) -> TBDisplayCodecPreference? {
+        switch (method, depth) {
+        case (.automatic, .eightBit): return .automatic
+        case (.h264, .eightBit): return .h264
+        case (.hevc, .eightBit): return .hevc
+        case (.uncompressed, .eightBit): return .uncompressed
+        case (.uncompressed, .tenBitDithered): return .uncompressedDithered
+        case (.uncompressed, .tenBit): return .uncompressedTenBit
+        case (.lz4, .eightBit): return .uncompressedLZ4
+        case (.lz4, .tenBitDithered): return .uncompressedEnhanced
+        case (.lz4, .tenBit): return .uncompressedFull10Bit
+        case (.dpcm, .eightBit): return .losslessDPCM8Bit
+        case (.dpcm, .tenBit): return .losslessDPCM
+        default: return nil
+        }
+    }
+
+    /// All uncompressed modes can spread frames over parallel connections
+    /// (session setting "Parallel connections").
+    var usesParallelStreams: Bool { usesRawFrames }
+
+    /// The 10-bit changed-rows modes need parallel connections to keep up at
+    /// 5K; choosing them turns the session setting on.
+    var needsParallelStreams: Bool {
+        self == .uncompressedEnhanced || self == .uncompressedFull10Bit || self == .uncompressedTenBit
+    }
+
+    var id: String { rawValue }
+}
+
+/// Latency setting (experimental): what happens when a large change would
+/// take long to reach the Receiver. Each compression applies it its own way.
+enum TBLatencyMode: String, CaseIterable, Identifiable, Sendable {
+    /// Full quality always; a large change takes as long as it takes.
+    case standard
+    /// Only outliers are caught: the encoder caps short bursts; changed rows
+    /// that would take longer than about two frames go out at half size first.
+    case balanced
+    /// The delay stays as even as possible: the encoder's real-time mode;
+    /// changed rows that would take longer than one frame go out at half or
+    /// quarter size first.
+    case low
+
+    var id: String { rawValue }
+}
+
+/// What a latency setting acts on for a compression.
+enum TBLatencyTarget: Equatable, Sendable {
+    /// H.264 / HEVC: the hardware encoder's rate control.
+    case encoder
+    /// Uncompressed and LZ4 changed rows: large changes at reduced size first.
+    case rows
+    /// DPCM sends whole frames; the setting changes nothing.
+    case none
+
+    static func of(_ compression: TBDisplayCodecPreference) -> TBLatencyTarget {
+        switch compression {
+        case .automatic, .h264, .hevc: return .encoder
+        case .losslessDPCM, .losslessDPCM8Bit: return .none
+        default: return .rows
+        }
+    }
+}
+
+/// The compression method, shown in the menu without the colour depth.
+enum TBCompressionMethod: String, CaseIterable, Identifiable {
+    case automatic, h264, hevc, uncompressed, lz4, dpcm
+    var id: String { rawValue }
+}
+
+/// Colour depth of the stream.
+enum TBColorDepth: String, CaseIterable, Identifiable {
+    case eightBit
+    /// Captured in 10-bit, sent and shown in 8-bit with a fine dither pattern.
+    case tenBitDithered
+    case tenBit
     var id: String { rawValue }
 }
 
 struct TBDisplayCodecDecision: Equatable {
     let codecType: CMVideoCodecType
     let usedFallback: Bool
+}
+
+/// Colour space of the virtual display and the video, chosen per session
+/// (experimental). Automatic follows the Receiver's panel.
+enum TBVideoColorSpacePreference: String, CaseIterable, Identifiable, Codable {
+    case automatic
+    case sRGB
+    case displayP3
+
+    var id: String { rawValue }
+}
+
+/// The colour space a session actually uses. The virtual display gets its
+/// primaries, capture converts into it, the encoder tags the video with it and
+/// the session ack announces it to the Receiver, which tags its Metal layer.
+enum TBVideoColorSpace: String, Equatable {
+    /// Wire names: see color_space.h in the Receiver.
+    case sRGB = "srgb"
+    case displayP3 = "displayP3"
+
+    struct Chromaticities: Equatable, Sendable {
+        let white: CGPoint
+        let red: CGPoint
+        let green: CGPoint
+        let blue: CGPoint
+    }
+
+    /// CIE 1931 xy chromaticities for the virtual display (D65 white point).
+    var chromaticities: Chromaticities {
+        switch self {
+        case .sRGB:
+            return Chromaticities(white: CGPoint(x: 0.3127, y: 0.3290),
+                                  red: CGPoint(x: 0.64, y: 0.33),
+                                  green: CGPoint(x: 0.30, y: 0.60),
+                                  blue: CGPoint(x: 0.15, y: 0.06))
+        case .displayP3:
+            return Chromaticities(white: CGPoint(x: 0.3127, y: 0.3290),
+                                  red: CGPoint(x: 0.680, y: 0.320),
+                                  green: CGPoint(x: 0.265, y: 0.690),
+                                  blue: CGPoint(x: 0.150, y: 0.060))
+        }
+    }
+
+    /// What ScreenCaptureKit and CGDisplayStream convert the capture into.
+    var cgColorSpaceName: CFString {
+        switch self {
+        case .sRGB: return CGColorSpace.sRGB
+        case .displayP3: return CGColorSpace.displayP3
+        }
+    }
+
+    /// Colour primaries tag for the H.264/HEVC stream.
+    var videoColorPrimaries: CFString {
+        switch self {
+        case .sRGB: return kCVImageBufferColorPrimaries_ITU_R_709_2
+        case .displayP3: return kCVImageBufferColorPrimaries_P3_D65
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .sRGB: return "sRGB"
+        case .displayP3: return "Display P3"
+        }
+    }
+
+    /// nil: the Receiver cannot colour-manage (older Receiver or an SDL
+    /// renderer). The session then stays as before: a virtual display with
+    /// the iMac's wide-gamut primaries and unlabelled video.
+    static func resolve(preference: TBVideoColorSpacePreference,
+                        receiverSupportsTags: Bool,
+                        receiverPanelColorSpace: String?) -> TBVideoColorSpace? {
+        guard receiverSupportsTags else { return nil }
+        switch preference {
+        case .automatic:
+            return receiverPanelColorSpace == TBVideoColorSpace.displayP3.rawValue ? .displayP3 : .sRGB
+        case .sRGB:
+            return .sRGB
+        case .displayP3:
+            return .displayP3
+        }
+    }
+
+    static func resolve(preference: TBVideoColorSpacePreference,
+                        profile: TBMonitorDisplayProfile) -> TBVideoColorSpace? {
+        resolve(preference: preference,
+                receiverSupportsTags: profile.supportsColorSpaceTags == true,
+                receiverPanelColorSpace: profile.panelColorSpace)
+    }
 }
 
 enum TBDisplayCaptureSource: String, CaseIterable, Identifiable {
@@ -499,11 +666,17 @@ private final class TBDirectDisplayStreamCapture {
     }
 
     func start(displayID: CGDirectDisplayID, preset: TBDisplayCapturePreset, showCursor: Bool) -> Bool {
-        let properties: NSDictionary = [
+        let mutableProperties = NSMutableDictionary(dictionary: [
             CGDisplayStream.showCursor: showCursor,
             CGDisplayStream.queueDepth: preset.queueDepth,
             CGDisplayStream.minimumFrameTime: 1.0 / Double(preset.expectedFrameRate)
-        ]
+        ])
+        if let colorSpace = pipeline.colorSpace,
+           let space = CGColorSpace(name: colorSpace.cgColorSpaceName) {
+            // Convert into the session's colour space, as ScreenCaptureKit does.
+            mutableProperties[CGDisplayStream.colorSpace] = space
+        }
+        let properties: NSDictionary = mutableProperties
 
         let displayStream = CGDisplayStream(
             dispatchQueueDisplay: displayID,
@@ -558,6 +731,157 @@ private final class TBDirectDisplayStreamCapture {
 /// state is confined to `queue`; the two values the main thread polls
 /// (`sentFrames`, capture health) are guarded by a small lock instead of
 /// a per-frame hop back to main.
+/// Starts connections and waits until each is ready (then sends `hello`) or
+/// has failed, at most `timeout` seconds. Returns the indexes that are ready.
+private final class TBDataStreamOpener: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: Int
+    private var ready: Set<Int> = []
+    private var settledIndexes: Set<Int> = []
+    private var finished = false
+    private let continuation: CheckedContinuation<Set<Int>, Never>
+
+    private init(count: Int, continuation: CheckedContinuation<Set<Int>, Never>) {
+        self.pending = count
+        self.continuation = continuation
+    }
+
+    private func settle(_ index: Int?, isReady: Bool, force: Bool = false) {
+        lock.lock()
+        if finished { lock.unlock(); return }
+        if let index {
+            guard settledIndexes.insert(index).inserted else { lock.unlock(); return }
+            if isReady { ready.insert(index) }
+            pending -= 1
+        }
+        let done = force || pending <= 0
+        if done { finished = true }
+        let result = ready
+        lock.unlock()
+        if done { continuation.resume(returning: result) }
+    }
+
+    static func open(
+        _ connections: [NWConnection],
+        hello: Data,
+        queue: DispatchQueue,
+        timeout: TimeInterval
+    ) async -> Set<Int> {
+        guard !connections.isEmpty else { return [] }
+        return await withCheckedContinuation { continuation in
+            let opener = TBDataStreamOpener(count: connections.count, continuation: continuation)
+            for (index, connection) in connections.enumerated() {
+                connection.stateUpdateHandler = { [weak connection] state in
+                    switch state {
+                    case .ready:
+                        connection?.send(content: hello, completion: .contentProcessed({ _ in }))
+                        opener.settle(index, isReady: true)
+                    case .failed, .cancelled:
+                        opener.settle(index, isReady: false)
+                    default:
+                        break
+                    }
+                }
+                connection.start(queue: queue)
+            }
+            queue.asyncAfter(deadline: .now() + timeout) {
+                opener.settle(nil, isReady: false, force: true)
+            }
+        }
+    }
+}
+
+/// Parts of one frame still in flight; only touched on the pipeline queue.
+private final class TBPendingParts: @unchecked Sendable {
+    var count: Int
+    init(count: Int) { self.count = count }
+}
+
+/// Lossless tile-DPCM (TBD2) encoder for packed 10-bit RGB captures, from
+/// upstream pull request #201 by Aykut Alpgiray Ates and Biao. Encodes on the
+/// GPU; if that fails, the CPU reference encoder produces the same format
+/// (correct, but much slower). Confined to the video pipeline's queue.
+final class TBDPCMFrameEncoder {
+    private var gpu: OpaquePointer?
+    private var cpuBuffer = Data()
+    private let adaptiveColor: Bool
+    /// Packed 10-bit RGB ('l10r') captures; otherwise 8-bit BGRA.
+    private let tenBit: Bool
+    var usesGPU: Bool { gpu != nil }
+
+    init(useGPU: Bool = true, tenBit: Bool = true, adaptiveColor: Bool = false) {
+        gpu = useGPU ? tb_dpcm_gpu_create() : nil
+        self.tenBit = tenBit
+        self.adaptiveColor = adaptiveColor
+    }
+
+    deinit {
+        if let gpu { tb_dpcm_gpu_destroy(gpu) }
+    }
+
+    /// The encoded frame alone (for tests).
+    func encode(_ pixelBuffer: CVPixelBuffer) -> Data? {
+        withEncodedBytes(pixelBuffer) { Data(buffer: $0) }
+    }
+
+    /// A complete packet of type 0x27.
+    func encodePacket(_ pixelBuffer: CVPixelBuffer) -> Data? {
+        withEncodedBytes(pixelBuffer) {
+            TBMonitorProtocol.makePacket(type: .rawDPCM, payloadBytes: $0)
+        }
+    }
+
+    /// The encoded bytes are only borrowed inside `makeOwnedData`.
+    private func withEncodedBytes<Owned>(_ pixelBuffer: CVPixelBuffer,
+                                         makeOwnedData: (UnsafeBufferPointer<UInt8>) -> Owned) -> Owned? {
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let stride = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        let expectedFormat = tenBit ? kCVPixelFormatType_ARGB2101010LEPacked : kCVPixelFormatType_32BGRA
+        let depthFlag: Int32 = tenBit ? 1 : 0
+        guard CVPixelBufferGetPixelFormatType(pixelBuffer) == expectedFormat,
+              !CVPixelBufferIsPlanar(pixelBuffer),
+              width > 0, height > 0, width <= 5120, height <= 2880,
+              stride >= width * 4, stride <= Int(Int32.max),
+              CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess
+        else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pixelBuffer)?.assumingMemoryBound(to: UInt8.self)
+        else { return nil }
+
+        if let gpu {
+            var blob: UnsafePointer<UInt8>?
+            let count = adaptiveColor
+                ? tb_dpcm_gpu_encode_adaptive(gpu, base, Int32(stride), Int32(width), Int32(height), depthFlag, 0, &blob)
+                : tb_dpcm_gpu_encode(gpu, base, Int32(stride), Int32(width), Int32(height), depthFlag, 0, &blob)
+            if count > 0, count < Int(TBMonitorProtocol.maxPacketLength), let blob {
+                return makeOwnedData(UnsafeBufferPointer(start: blob, count: count))
+            }
+            tb_dpcm_gpu_destroy(gpu)
+            self.gpu = nil
+            TBLog.connection.warning("dpcm: GPU encoder failed; using the CPU encoder, the frame rate may drop")
+        }
+        let capacity = tb_dpcm_max_size(Int32(width), Int32(height))
+        guard capacity > 0, capacity < Int(TBMonitorProtocol.maxPacketLength) else { return nil }
+        if cpuBuffer.count != capacity {
+            cpuBuffer = Data(count: capacity)
+        }
+        let count = cpuBuffer.withUnsafeMutableBytes { output in
+            if adaptiveColor {
+                return tb_dpcm_encode_adaptive(base, Int32(stride), Int32(width), Int32(height), depthFlag,
+                                               output.bindMemory(to: UInt8.self).baseAddress, capacity)
+            }
+            return tb_dpcm_encode(base, Int32(stride), Int32(width), Int32(height), depthFlag,
+                                  output.bindMemory(to: UInt8.self).baseAddress, capacity)
+        }
+        guard count > 0 else { return nil }
+        return cpuBuffer.withUnsafeBytes { output in
+            makeOwnedData(UnsafeBufferPointer(start: output.bindMemory(to: UInt8.self).baseAddress,
+                                             count: count))
+        }
+    }
+}
+
 private final class TBVideoPipeline: @unchecked Sendable {
     let queue = DispatchQueue(label: "fd.tbmonitor.sender.pipeline", qos: .userInteractive)
 
@@ -567,6 +891,33 @@ private final class TBVideoPipeline: @unchecked Sendable {
     private let displayName: String
     private let displayID: CGDirectDisplayID
     private let usesRawNV12: Bool
+    /// Send only the changed rows of raw frames (packet type 0x24).
+    private let usesRawRegions: Bool
+    /// Compress raw bands losslessly with LZ4.
+    private let compressesRawRegions: Bool
+    /// Send 10-bit captures as they are (4 bytes per pixel) instead of NV12.
+    private let sendsRawRGB10: Bool
+    /// Extra connections that carry raw frames in parallel parts.
+    private let dataConnections: [NWConnection]
+    /// Converts 10-bit captures to dithered 8-bit NV12; nil captures NV12 directly.
+    private let tenBitConverter: TBTenBitConverter?
+    /// Whole 10-bit frames as lossless DPCM (packet type 0x27).
+    private let sendsDPCM: Bool
+    private let dpcmTenBit: Bool
+    private let dpcmAdaptiveColor: Bool
+    private var dpcmEncoder: TBDPCMFrameEncoder?
+    private var loggedDPCMProblem = false
+    /// Colour space the session is labelled with; nil leaves the video
+    /// unlabelled, as before (older Receiver or SDL renderer).
+    let colorSpace: TBVideoColorSpace?
+    /// The latency setting as asked for.
+    private let latencyMode: TBLatencyMode
+    /// The latency setting the pipeline really applies; set in `start()`
+    /// (the encoder may refuse its part, an older Receiver can't take
+    /// scaled rows). `.standard` = nothing special.
+    private(set) var appliedLatency: TBLatencyMode = .standard
+    /// The Receiver can enlarge rows sent at reduced size.
+    private let scaledRowsAllowed: Bool
     private let onFirstFrame: @Sendable () -> Void
 
     // Confined to `queue`.
@@ -579,6 +930,37 @@ private final class TBVideoPipeline: @unchecked Sendable {
     private var frameRatePacer: TBFrameRatePacer
     private var ackSent: Bool
     private var running = false
+
+    // Changed-rows raw frames (confined to `queue`). Rows that changed in
+    // frames the pacer or backpressure skipped stay pending, so they go out
+    // with the next frame that is sent.
+    private var rawPendingSpans: [TBRawRowSpan] = []
+    private var rawNeedsFullFrame = true
+    private var rawFrameWidth = 0
+    private var rawFrameHeight = 0
+    private var rawLastFullFrameUptime: TimeInterval = 0
+    /// Sequence of frames split over data streams; never 0 on the wire.
+    private var rawFrameSequence: UInt32 = 0
+    /// A whole frame now and then repairs anything a missed dirty rect left behind.
+    private static let rawFullFrameInterval: TimeInterval = 5
+    /// Full 10-bit colour: after a frame that LZ4 shrank by less than 20 %
+    /// (video), this many frames go out raw before LZ4 is tried again.
+    private static let rgb10RawFramesAfterPoorCompression = 30
+    private var rgb10RawFramesLeft = 0
+
+    // Latency setting for changed rows (confined to `queue`).
+    /// Measured link speed in bytes per second; 0 until a large frame was sent.
+    private var rawLinkBytesPerSecond: Double = 0
+    /// Bytes on the wire per byte of rows (LZ4 shrinks them), measured.
+    private var rawWireRatio: Double = 1
+    /// Rows sent at reduced size that still have to go out at full size.
+    private var rawOwedSpans: [TBRawRowSpan] = []
+    /// The newest captured frame while rows are owed (for the refinement) or
+    /// while rows of a skipped frame are still pending (for the flush).
+    private var rawLatestSource: CVPixelBuffer?
+    private var rawRefineWork: DispatchWorkItem?
+    /// Sends pending rows of a skipped frame if no later frame does it.
+    private var rawFlushWork: DispatchWorkItem?
 
     // Read from the main thread (fps timer / watchdog); guarded by `lock`.
     private let lock = NSLock()
@@ -595,6 +977,17 @@ private final class TBVideoPipeline: @unchecked Sendable {
          displayName: String,
          displayID: CGDirectDisplayID,
          usesRawNV12: Bool,
+         usesRawRegions: Bool = false,
+         compressesRawRegions: Bool = false,
+         sendsRawRGB10: Bool = false,
+         dataConnections: [NWConnection] = [],
+         tenBitConverter: TBTenBitConverter? = nil,
+         sendsDPCM: Bool = false,
+         dpcmTenBit: Bool = true,
+         dpcmAdaptiveColor: Bool = false,
+         colorSpace: TBVideoColorSpace? = nil,
+         latencyMode: TBLatencyMode = .standard,
+         scaledRowsAllowed: Bool = false,
          ackAlreadySent: Bool,
          onFirstFrame: @escaping @Sendable () -> Void) {
         self.preset = preset
@@ -603,6 +996,17 @@ private final class TBVideoPipeline: @unchecked Sendable {
         self.displayName = displayName
         self.displayID = displayID
         self.usesRawNV12 = usesRawNV12
+        self.usesRawRegions = usesRawNV12 && usesRawRegions
+        self.compressesRawRegions = usesRawNV12 && usesRawRegions && compressesRawRegions
+        self.sendsRawRGB10 = usesRawNV12 && usesRawRegions && sendsRawRGB10
+        self.dataConnections = usesRawNV12 && usesRawRegions ? dataConnections : []
+        self.tenBitConverter = usesRawNV12 && usesRawRegions ? tenBitConverter : nil
+        self.sendsDPCM = usesRawNV12 && sendsDPCM
+        self.dpcmTenBit = dpcmTenBit
+        self.dpcmAdaptiveColor = self.sendsDPCM && dpcmAdaptiveColor
+        self.colorSpace = colorSpace
+        self.latencyMode = latencyMode
+        self.scaledRowsAllowed = scaledRowsAllowed
         self.frameRatePacer = TBFrameRatePacer(maximumFrameRate: preset.expectedFrameRate)
         self.ackSent = ackAlreadySent
         self.onFirstFrame = onFirstFrame
@@ -615,6 +1019,9 @@ private final class TBVideoPipeline: @unchecked Sendable {
     func start() -> Bool {
         queue.sync {
             if usesRawNV12 {
+                // Changed rows can be sent at reduced size first; whole raw
+                // frames and DPCM keep their size.
+                appliedLatency = usesRawRegions && !sendsDPCM && scaledRowsAllowed ? latencyMode : .standard
                 running = true
                 return true
             }
@@ -634,6 +1041,12 @@ private final class TBVideoPipeline: @unchecked Sendable {
             vtEncoder = nil
             vtEncoderRef?.release()
             vtEncoderRef = nil
+            rawRefineWork?.cancel()
+            rawRefineWork = nil
+            rawFlushWork?.cancel()
+            rawFlushWork = nil
+            rawLatestSource = nil
+            rawOwedSpans = []
         }
     }
 
@@ -683,10 +1096,6 @@ private final class TBVideoPipeline: @unchecked Sendable {
         vtEncoderRef?.release()
         vtEncoderRef = nil
 
-        let spec: NSDictionary = [
-            kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true,
-            kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true
-        ]
         let retained = Unmanaged.passRetained(self)
         vtEncoderRef = retained
 
@@ -700,19 +1109,44 @@ private final class TBVideoPipeline: @unchecked Sendable {
             }
         }
 
-        var session: VTCompressionSession?
-        guard VTCompressionSessionCreate(
-            allocator: nil,
-            width: Int32(preset.width),
-            height: Int32(preset.height),
-            codecType: codecType,
-            encoderSpecification: spec,
-            imageBufferAttributes: nil,
-            compressedDataAllocator: nil,
-            outputCallback: callback,
-            refcon: retained.toOpaque(),
-            compressionSessionOut: &session
-        ) == noErr, let session else {
+        func create(lowLatency: Bool) -> VTCompressionSession? {
+            var spec: [CFString: Any] = [
+                kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true,
+                kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true
+            ]
+            if lowLatency {
+                // Real-time rate control: even frame sizes, no lookahead.
+                spec[kVTVideoEncoderSpecification_EnableLowLatencyRateControl] = true
+            }
+            var session: VTCompressionSession?
+            let status = VTCompressionSessionCreate(
+                allocator: nil,
+                width: Int32(preset.width),
+                height: Int32(preset.height),
+                codecType: codecType,
+                encoderSpecification: spec as CFDictionary,
+                imageBufferAttributes: nil,
+                compressedDataAllocator: nil,
+                outputCallback: callback,
+                refcon: retained.toOpaque(),
+                compressionSessionOut: &session
+            )
+            return status == noErr ? session : nil
+        }
+
+        appliedLatency = .standard
+        var created: VTCompressionSession?
+        if latencyMode == .low {
+            created = create(lowLatency: true)
+            if created != nil {
+                appliedLatency = .low
+            } else {
+                // Not every Mac and codec offers it; the normal encoder still works.
+                NSLog("[TBVideoPipeline] low-latency rate control not available; using the normal encoder")
+            }
+        }
+        if created == nil { created = create(lowLatency: false) }
+        guard let session = created else {
             retained.release()
             vtEncoderRef = nil
             return
@@ -739,8 +1173,28 @@ private final class TBVideoPipeline: @unchecked Sendable {
                 NSLog("[TBVideoPipeline] DataRateLimits not supported (status %d); using average bitrate only", status)
             }
         }
+        if latencyMode == .balanced,
+           let limits = TBLatencyLimits.encoderDataRateLimits(averageBitRate: preset.averageBitRate,
+                                                              peakBitRate: preset.peakBitRate,
+                                                              frameRate: preset.expectedFrameRate) {
+            // Caps short bursts: at most 1.5x the average over about 3 frames.
+            let status = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits,
+                                              value: limits.map { NSNumber(value: $0) } as CFArray)
+            if status == noErr {
+                appliedLatency = .balanced
+            } else {
+                NSLog("[TBVideoPipeline] short-window DataRateLimits not supported (status %d); latency stays standard", status)
+            }
+        }
         if preset.prioritizeSpeed {
             VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
+        }
+        if let colorSpace {
+            // Label the stream like the capture (BT.709 matrix and transfer,
+            // the session's primaries), so every decoder knows the colours.
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ColorPrimaries, value: colorSpace.videoColorPrimaries)
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_TransferFunction, value: kCVImageBufferTransferFunction_ITU_R_709_2)
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_YCbCrMatrix, value: kCVImageBufferYCbCrMatrix_ITU_R_709_2)
         }
         VTCompressionSessionPrepareToEncodeFrames(session)
         vtEncoder = session
@@ -758,9 +1212,23 @@ private final class TBVideoPipeline: @unchecked Sendable {
     func encode(_ sampleBuffer: CMSampleBuffer) {
         guard running, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         markCaptureFrame()
+        if usesRawRegions {
+            collectRawRegions(from: sampleBuffer, pixelBuffer: pixelBuffer)
+        }
+        // The refinement sends the newest picture, also of a frame skipped below.
+        if usesRawRegions, !rawOwedSpans.isEmpty { rawLatestSource = pixelBuffer }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard frameRatePacer.shouldEmit(presentationTime: pts) else {
             droppedByFrameRatePacer += 1
+            if usesRawRegions { keepSkippedRawFrame(pixelBuffer) }
+            return
+        }
+        if sendsDPCM {
+            sendDPCMFrame(pixelBuffer)
+            return
+        }
+        if usesRawRegions {
+            sendRawRegions(pixelBuffer)
             return
         }
         if usesRawNV12 {
@@ -851,12 +1319,7 @@ private final class TBVideoPipeline: @unchecked Sendable {
 
         if !ackSent {
             ackSent = true
-            let ack = TBMonitorCreateSessionAck(
-                accepted: true,
-                displayName: displayName,
-                displayID: displayID
-            )
-            if let packet = TBMonitorProtocol.makeJSONPacket(type: .createSessionAck, value: ack) {
+            if let packet = TBMonitorProtocol.makeJSONPacket(type: .createSessionAck, value: makeSessionAck()) {
                 connection.send(content: packet, completion: .contentProcessed({ _ in }))
             }
             onFirstFrame()
@@ -919,12 +1382,7 @@ private final class TBVideoPipeline: @unchecked Sendable {
         // Send the session ack on the first frame, mirroring the encoded path.
         if !ackSent {
             ackSent = true
-            let ack = TBMonitorCreateSessionAck(
-                accepted: true,
-                displayName: displayName,
-                displayID: displayID
-            )
-            if let packet = TBMonitorProtocol.makeJSONPacket(type: .createSessionAck, value: ack) {
+            if let packet = TBMonitorProtocol.makeJSONPacket(type: .createSessionAck, value: makeSessionAck()) {
                 connection.send(content: packet, completion: .contentProcessed({ _ in }))
             }
             onFirstFrame()
@@ -948,6 +1406,278 @@ private final class TBVideoPipeline: @unchecked Sendable {
             }
         }))
         lock.lock(); _sentFrames += 1; lock.unlock()
+    }
+
+    /// Lossless DPCM: encodes the whole 10-bit frame on the GPU and sends it
+    /// as one packet. Never reinterprets another pixel format as 10-bit RGB.
+    private func sendDPCMFrame(_ pixelBuffer: CVPixelBuffer) {
+        guard running else { return }
+        // Backpressure: never pile frames on top of a network that can't keep up.
+        if pendingVideoPackets >= preset.maxPendingVideoPackets {
+            droppedBeforeEncodeFrames += 1
+            return
+        }
+        if dpcmEncoder == nil {
+            dpcmEncoder = TBDPCMFrameEncoder(tenBit: dpcmTenBit, adaptiveColor: dpcmAdaptiveColor)
+            TBLog.connection.info("dpcm: encoder on \(self.dpcmEncoder?.usesGPU == true ? "GPU" : "CPU", privacy: .public) adaptiveColor=\(self.dpcmAdaptiveColor, privacy: .public)")
+        }
+        guard let packet = dpcmEncoder?.encodePacket(pixelBuffer) else {
+            droppedBeforeEncodeFrames += 1
+            if !loggedDPCMProblem {
+                loggedDPCMProblem = true
+                TBLog.connection.error("dpcm: frame not encoded; expected packed \(self.dpcmTenBit ? "10-bit RGB (l10r)" : "8-bit BGRA", privacy: .public) up to 5120x2880, got format=\(CVPixelBufferGetPixelFormatType(pixelBuffer), privacy: .public)")
+            }
+            return
+        }
+        sendSessionAckIfNeeded()
+        pendingVideoPackets += 1
+        connection.send(content: packet, completion: .contentProcessed({ [weak self] _ in
+            guard let self else { return }
+            self.queue.async {
+                self.pendingVideoPackets = max(0, self.pendingVideoPackets - 1)
+            }
+        }))
+        lock.lock(); _sentFrames += 1; lock.unlock()
+    }
+
+    /// Adds the rows that changed in this frame to the pending rows.
+    private func collectRawRegions(from sampleBuffer: CMSampleBuffer, pixelBuffer: CVPixelBuffer) {
+        // Plain width/height: 10-bit captures are not planar.
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        if width != rawFrameWidth || height != rawFrameHeight {
+            rawFrameWidth = width
+            rawFrameHeight = height
+            rawNeedsFullFrame = true
+            rawPendingSpans = []
+        }
+        guard !rawNeedsFullFrame else { return }
+        guard let rects = TBRawDirtyRects.pixelRects(in: sampleBuffer, pixelWidth: width, pixelHeight: height) else {
+            // No dirty-rect information: only a whole frame is safe.
+            rawNeedsFullFrame = true
+            rawPendingSpans = []
+            return
+        }
+        rawPendingSpans = TBRawRegionPlanner.union(
+            rawPendingSpans,
+            TBRawRegionPlanner.rowSpans(for: rects, frameHeight: height)
+        )
+    }
+
+    /// Changed-rows passthrough: sends only the rows that changed since the
+    /// last frame that was sent, optionally LZ4-compressed, as packet 0x24.
+    /// With the latency setting, a change that would take too long goes out
+    /// at reduced size first (`refining` sends those rows again at full size).
+    private func sendRawRegions(_ pixelBuffer: CVPixelBuffer, refining: Bool = false) {
+        guard running else { return }
+        if !rawOwedSpans.isEmpty { rawLatestSource = pixelBuffer }
+        // Backpressure: keep the changed rows pending and send them with a
+        // later frame instead of piling packets onto a saturated link.
+        if pendingVideoPackets >= preset.maxPendingVideoPackets {
+            droppedBeforeEncodeFrames += 1
+            if refining { scheduleRawRefinement() } else { keepSkippedRawFrame(pixelBuffer) }
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - rawLastFullFrameUptime >= Self.rawFullFrameInterval {
+            rawNeedsFullFrame = true
+        }
+        let fullFrame = rawNeedsFullFrame
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        var spans = fullFrame ? TBRawRegionPlanner.fullFrame(height: height) : rawPendingSpans
+
+        // Latency setting: decide the size before anything is converted.
+        var scale = 1
+        var sendsOwed = false
+        if appliedLatency != .standard, !rawOwedSpans.isEmpty || !spans.isEmpty {
+            let sendsRGB10 = CVPixelBufferGetPixelFormatType(pixelBuffer) == TBTenBitConverter.sourcePixelFormat
+                && sendsRawRGB10
+            let frameInterval = 1.0 / Double(max(1, preset.expectedFrameRate))
+            func seconds(_ candidate: [TBRawRowSpan]) -> Double {
+                guard rawLinkBytesPerSecond > 0 else { return 0 }
+                return Double(TBLatencyLimits.rowBytes(candidate, width: width, rgb10: sendsRGB10))
+                    * rawWireRatio / rawLinkBytesPerSecond
+            }
+            let withOwed = TBRawRegionPlanner.union(spans, rawOwedSpans)
+            if refining || TBLatencyLimits.rowScale(seconds: seconds(withOwed), frameInterval: frameInterval,
+                                                   mode: appliedLatency) == 1 {
+                // Owed rows go along at full size while there is room (and
+                // always when the picture has calmed down).
+                sendsOwed = !rawOwedSpans.isEmpty
+                spans = withOwed
+            } else {
+                scale = TBLatencyLimits.rowScale(seconds: seconds(spans), frameInterval: frameInterval,
+                                                 mode: appliedLatency)
+                if scale > 1 {
+                    if let aligned = TBRawRegionPlanner.aligned(spans, to: 2 * scale, height: height) {
+                        spans = aligned
+                    } else {
+                        scale = 1
+                    }
+                }
+            }
+        }
+        // Nothing changed on screen: nothing to send.
+        guard !spans.isEmpty else { return }
+
+        // 10-bit captures are either sent as they are or converted (only the
+        // rows to send) to dithered NV12.
+        let nv12: CVPixelBuffer
+        if CVPixelBufferGetPixelFormatType(pixelBuffer) == TBTenBitConverter.sourcePixelFormat, !sendsRawRGB10 {
+            guard let converted = tenBitConverter?.convert(pixelBuffer, spans: spans) else {
+                rawNeedsFullFrame = true
+                return
+            }
+            nv12 = converted
+        } else {
+            nv12 = pixelBuffer
+        }
+
+        // Parallel data streams when at least one is up, otherwise the session connection.
+        let streams = dataConnections.filter { $0.state == .ready }
+        let frameSequence: UInt32?
+        if streams.isEmpty {
+            frameSequence = nil
+        } else {
+            rawFrameSequence &+= 1
+            if rawFrameSequence == 0 { rawFrameSequence = 1 }
+            frameSequence = rawFrameSequence
+        }
+        // Full 10-bit colour: LZ4 shrinks desktop content (windows, text,
+        // scrolling pages) several times, which is what makes moving a window
+        // fast. Video barely compresses, so after a frame that LZ4 couldn't
+        // shrink, rows go out raw for a while, like DisplayBridge sends video.
+        let isRGB10 = CVPixelBufferGetPixelFormatType(nv12) == TBTenBitConverter.sourcePixelFormat
+        var compress = compressesRawRegions
+        if compress, isRGB10, rgb10RawFramesLeft > 0 {
+            rgb10RawFramesLeft -= 1
+            compress = false
+        }
+        guard let built = TBRawRegionPacketBuilder.makePackets(
+            pixelBuffer: nv12,
+            spans: spans,
+            fullFrame: fullFrame,
+            compress: compress,
+            parts: max(1, streams.count),
+            frameSequence: frameSequence,
+            scale: scale
+        ) else { return }
+        if compress, isRGB10, built.summary.rawBytes > 0,
+           built.summary.wireBytes * 10 > built.summary.rawBytes * 8 {
+            rgb10RawFramesLeft = Self.rgb10RawFramesAfterPoorCompression
+        }
+
+        sendSessionAckIfNeeded()
+        rawPendingSpans = []
+        rawFlushWork?.cancel()
+        rawFlushWork = nil
+        if fullFrame {
+            rawNeedsFullFrame = false
+            rawLastFullFrameUptime = now
+        }
+        if appliedLatency != .standard {
+            if built.summary.rawBytes >= 256 * 1024 {
+                let ratio = Double(built.summary.wireBytes) / Double(built.summary.rawBytes)
+                rawWireRatio = 0.7 * rawWireRatio + 0.3 * min(1.2, max(0.02, ratio))
+            }
+            if built.summary.scale > 1 {
+                rawOwedSpans = TBRawRegionPlanner.union(rawOwedSpans, spans)
+                rawLatestSource = pixelBuffer
+                scheduleRawRefinement()
+            } else if sendsOwed {
+                rawOwedSpans = []
+                rawRefineWork?.cancel()
+                rawRefineWork = nil
+            }
+        }
+        // Everything up to this frame is on its way: nothing to keep it for.
+        if rawOwedSpans.isEmpty { rawLatestSource = nil }
+
+        // Link speed: measured on large frames sent onto an idle link, so the
+        // time is the transfer itself rather than waiting behind other frames.
+        let measures = appliedLatency != .standard && pendingVideoPackets == 0
+            && built.summary.wireBytes >= 512 * 1024
+        let sendStart = ProcessInfo.processInfo.systemUptime
+        let wireBytes = built.summary.wireBytes
+
+        // Backpressure counts frames: a frame is done when all its parts are.
+        pendingVideoPackets += 1
+        let remaining = TBPendingParts(count: built.packets.count)
+        for (index, packet) in built.packets.enumerated() {
+            let target = streams.isEmpty ? connection : streams[index % streams.count]
+            target.send(content: packet, completion: .contentProcessed({ [weak self] _ in
+                guard let self else { return }
+                self.queue.async {
+                    remaining.count -= 1
+                    if remaining.count == 0 {
+                        self.pendingVideoPackets = max(0, self.pendingVideoPackets - 1)
+                        if measures {
+                            let elapsed = ProcessInfo.processInfo.systemUptime - sendStart
+                            if elapsed > 0.0005 {
+                                let sample = Double(wireBytes) / elapsed
+                                self.rawLinkBytesPerSecond = self.rawLinkBytesPerSecond == 0
+                                    ? sample : 0.7 * self.rawLinkBytesPerSecond + 0.3 * sample
+                            }
+                        }
+                    }
+                }
+            }))
+        }
+        lock.lock(); _sentFrames += 1; lock.unlock()
+    }
+
+    /// A frame the pacer or backpressure skipped had changed rows. If the
+    /// screen goes still now, no later frame would carry them, so they are
+    /// sent from this frame one frame interval later (unless a frame that is
+    /// sent before then already took them along).
+    private func keepSkippedRawFrame(_ pixelBuffer: CVPixelBuffer) {
+        guard !rawPendingSpans.isEmpty || rawNeedsFullFrame else { return }
+        rawLatestSource = pixelBuffer
+        rawFlushWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.running else { return }
+            self.rawFlushWork = nil
+            guard !self.rawPendingSpans.isEmpty || self.rawNeedsFullFrame,
+                  let source = self.rawLatestSource else { return }
+            // Still no room on the link: sendRawRegions keeps it and tries again.
+            self.sendRawRegions(source)
+        }
+        rawFlushWork = work
+        queue.asyncAfter(deadline: .now() + 1.0 / Double(max(1, preset.expectedFrameRate)), execute: work)
+    }
+
+    /// Sends owed rows at full size once nothing large changed for a moment.
+    private func scheduleRawRefinement() {
+        rawRefineWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.running, !self.rawOwedSpans.isEmpty,
+                  let source = self.rawLatestSource else { return }
+            self.rawRefineWork = nil
+            self.sendRawRegions(source, refining: true)
+        }
+        rawRefineWork = work
+        queue.asyncAfter(deadline: .now() + TBLatencyLimits.refineDelay(appliedLatency), execute: work)
+    }
+
+    /// Sent once before the first frame; announces the colour space too.
+    private func makeSessionAck() -> TBMonitorCreateSessionAck {
+        TBMonitorCreateSessionAck(
+            accepted: true,
+            displayName: displayName,
+            displayID: displayID,
+            colorSpace: colorSpace?.rawValue,
+            latency: appliedLatency == .standard ? nil : appliedLatency.rawValue
+        )
+    }
+
+    private func sendSessionAckIfNeeded() {
+        guard !ackSent else { return }
+        ackSent = true
+        if let packet = TBMonitorProtocol.makeJSONPacket(type: .createSessionAck, value: makeSessionAck()) {
+            connection.send(content: packet, completion: .contentProcessed({ _ in }))
+        }
+        onFirstFrame()
     }
 
     private func buildParamSetsPacket(from format: CMVideoFormatDescription, codecType: CMVideoCodecType) -> Data? {
@@ -1139,6 +1869,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         preventDisplaySleep: Bool,
         autoRestartOnWake: Bool,
         audioEnabled: Bool,
+        audioSource: TBAudioSource = .systemCapture,
         verboseDisplayLogging: Bool = false
     ) {
         self.statusText = TBDisplaySenderStatusState.ready.text(language)
@@ -1151,6 +1882,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         self.preventDisplaySleep = preventDisplaySleep
         self.autoRestartOnWake = autoRestartOnWake
         self.audioEnabled = audioEnabled
+        self.audioSource = audioSource
         self.verboseDisplayLogging = verboseDisplayLogging
         self.streamResolutionText = TBDisplaySenderL10n.streamSummary(
             preset: .standard1440p,
@@ -1236,6 +1968,60 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     }
 
     @Published var audioEnabled: Bool
+    @Published var audioSource: TBAudioSource
+    @Published var customName = ""
+    @Published var customDisplayName = ""
+    var audioOutputDeviceAvailable = true
+    /// On for new sessions: the device only exists while a session uses it.
+    @Published var selectsAudioOutputOnConnect = true
+    var sessionTitleProvider: (() -> String)?
+    /// What macOS shows for this session's display: its own name, or the session's.
+    private var macOSDisplayName: String? {
+        let name = customDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? sessionTitleProvider?() : name
+    }
+    /// Connects when the receiver appears (cable plugged in, receiver
+    /// started, Sender launched), like plugging in a display. A session that
+    /// ends while the receiver stays reachable is left alone; see `keepAlive`.
+    @Published var autoConnect = false
+    /// Reconnects after a connection is lost unexpectedly. Off by default.
+    /// Not after Stop, and not after the receiver ended the session (for
+    /// example Esc on the iMac).
+    @Published var keepAlive = false {
+        didSet { if !keepAlive { cancelKeepAliveReconnect() } }
+    }
+    /// Set by a manual Stop: keep alive does not reconnect.
+    private var autoConnectSuspended = false
+    /// Set when the receiver ended the session: keep alive does not reconnect.
+    private var endedByReceiver = false
+    private var keepAliveWorkItem: DispatchWorkItem?
+    private static let keepAliveRetryDelay: TimeInterval = 3
+
+    /// The receiver just appeared on the network.
+    func connectBecauseReceiverAppeared() {
+        guard autoConnect, !isConnected, !isStreaming, connection == nil else { return }
+        TBLog.connection.info("auto connect: receiver appeared")
+        connect()
+    }
+
+    private func cancelKeepAliveReconnect() {
+        keepAliveWorkItem?.cancel()
+        keepAliveWorkItem = nil
+    }
+
+    private func scheduleKeepAliveReconnect() {
+        guard keepAlive, !autoConnectSuspended, !endedByReceiver else { return }
+        cancelKeepAliveReconnect()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.keepAlive, !self.autoConnectSuspended, !self.endedByReceiver,
+                  !self.isConnected, !self.isStreaming, self.connection == nil,
+                  !self.receiverIP.isEmpty else { return }
+            TBLog.connection.info("keep alive: reconnecting after a lost connection")
+            self.connect()
+        }
+        keepAliveWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.keepAliveRetryDelay, execute: item)
+    }
     @Published var brightness: Double = 1.0 {
         didSet {
             sendBrightnessUpdate()
@@ -1296,6 +2082,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     /// downsample and the GPU cost of rendering pixels that get thrown away.
     @Published var matchRenderToStream: Bool = false
 
+    /// Resolution, frame rate and bitrate of the stream.
     @Published var capturePreset: TBDisplayCapturePreset = .standard1440p {
         didSet {
             if !isStreaming {
@@ -1303,6 +2090,61 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             }
         }
     }
+    /// Set when Sender and Receiver run different versions; shown with a
+    /// download button until the next connection.
+    @Published var versionNotice: String?
+
+    /// The compression actually used (the session's choice).
+    var effectiveCodecPreference: TBDisplayCodecPreference { codecPreference }
+
+    /// What Automatic picks for this resolution and frame rate, with the
+    /// Receiver's last known HEVC support: H.264 or HEVC.
+    var automaticCodecName: String {
+        let decision = Self.chooseCodec(
+            preference: .automatic,
+            preset: capturePreset,
+            receiverSupportsHEVC: receiverSupportsHEVCDecodeHint ?? true,
+            senderSupportsH264: Self.probeHardwareEncoderSupport(
+                codecType: kCMVideoCodecType_H264, width: capturePreset.width, height: capturePreset.height),
+            senderSupportsHEVC: Self.probeHardwareEncoderSupport(
+                codecType: kCMVideoCodecType_HEVC, width: capturePreset.width, height: capturePreset.height),
+            receiverSupportsHEVCSoftware: receiverSupportsHEVCSoftwareDecodeHint ?? false
+        )
+        guard let decision else { return capturePreset.codecName }
+        return decision.codecType == kCMVideoCodecType_HEVC ? "HEVC" : "H.264"
+    }
+
+    /// The setting as chosen; see `effectiveParallelStreams` for what applies.
+    @Published var parallelStreams: Bool = true
+
+    /// Parallel connections in use: always for the 10-bit changed-rows modes
+    /// (they need them), never with Automatic (H.264/HEVC use one
+    /// connection), otherwise as chosen.
+    var effectiveParallelStreams: Bool {
+        Self.effectiveParallelStreams(chosen: parallelStreams, compression: codecPreference)
+    }
+
+    static func effectiveParallelStreams(chosen: Bool, compression: TBDisplayCodecPreference) -> Bool {
+        if compression.needsParallelStreams { return true }
+        if compression == .automatic { return false }
+        return chosen
+    }
+    /// Latency setting (experimental); see `TBLatencyMode`.
+    @Published var latencyMode: TBLatencyMode = .standard
+    /// What the running stream applies; nil while not streaming.
+    @Published private(set) var activeLatency: TBLatencyMode?
+    /// Whether the connected Receiver can show rows sent at reduced size;
+    /// nil before a profile.
+    @Published private(set) var receiverSupportsScaledRows: Bool?
+
+    /// Colour space of the virtual display and video (experimental).
+    @Published var colorSpacePreference: TBVideoColorSpacePreference = .automatic
+    /// What the running session uses; nil while not streaming or when the
+    /// Receiver cannot colour-manage (the video is then unlabelled).
+    @Published private(set) var activeColorSpace: TBVideoColorSpace?
+    /// Whether the connected Receiver can colour-manage; nil before a profile.
+    @Published private(set) var receiverSupportsColorSpaceTags: Bool?
+
     @Published var codecPreference: TBDisplayCodecPreference = .automatic {
         didSet {
             if !isStreaming {
@@ -1353,11 +2195,19 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     @Published var inputBindings: [TBInputBinding] = []
 
     private var connection: NWConnection?
+    /// Extra connections for raw frames ("enhanced" and full 10-bit modes).
+    /// Kept across capture restarts, closed with the session.
+    private var dataConnections: [NWConnection] = []
     private let connectionQueue = DispatchQueue(label: "fd.tbmonitor.sender.connection", qos: .userInteractive)
     private var recvBuffer = Data()
 
     private var session = ReceiverBackedVirtualDisplaySession()
     private let audioConverter = SBAudioConverter()
+    private var loopbackAudioSubscription: UUID? {
+        didSet { isUsingOutputDevice = loopbackAudioSubscription != nil }
+    }
+    @Published private(set) var isUsingOutputDevice = false
+    private var outputDeviceLevel: Double = 1
     private var activeProfile: TBMonitorDisplayProfile?
     private var activeCodecType: CMVideoCodecType?
     private var activeCodecName: String?
@@ -1371,7 +2221,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     private var sessionAckSent = false
     private var captureBlockedByScreenRecordingPermission = false
     private var fpsTimer: Timer?
-    private var heartbeatTimer: Timer?
+    private var heartbeatTimer: TBHeartbeatTimer?
     private var firstFrameTimer: Timer?
     private var cursorTimer: Timer?
     private var connectTimeoutWorkItem: DispatchWorkItem?
@@ -1382,7 +2232,6 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     /// "waiting(No route to host)") — surfaced when a connect fails or times
     /// out so the real reason is not lost.
     private var lastConnectionStateDetail: String?
-    private var heartbeatSequence: UInt64 = 0
     private var statusState: TBDisplaySenderStatusState = .ready
     private var streamingActivity: NSObjectProtocol?
     private var displayWakeAssertionID = IOPMAssertionID(0)
@@ -1509,7 +2358,8 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         let preferredCodec: CMVideoCodecType
 
         switch preference {
-        case .automatic:
+        case .automatic, .uncompressed, .uncompressedLZ4, .uncompressedEnhanced, .uncompressedFull10Bit, .losslessDPCM,
+             .uncompressedDithered, .uncompressedTenBit, .losslessDPCM8Bit:
             preferredCodec = preset.codecType == kCMVideoCodecType_HEVC || hevcAvailable
                 ? kCMVideoCodecType_HEVC
                 : kCMVideoCodecType_H264
@@ -1547,7 +2397,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             ?? receiverSupportsHEVCDecodeHint
             ?? false
         return Self.chooseCodec(
-            preference: codecPreference,
+            preference: effectiveCodecPreference,
             preset: preset,
             receiverSupportsHEVC: receiverSupportsHEVC,
             senderSupportsH264: Self.probeHardwareEncoderSupport(
@@ -1639,6 +2489,10 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
 
     func connect() {
         guard connection == nil, !receiverIP.isEmpty, !localInterfaceIP.isEmpty else { return }
+        autoConnectSuspended = false
+        endedByReceiver = false
+        cancelKeepAliveReconnect()
+        versionNotice = nil
         connectTimeoutWorkItem?.cancel()
         connectTimeoutWorkItem = nil
         recvBuffer.removeAll(keepingCapacity: false)
@@ -1648,14 +2502,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         lastConnectionStateDetail = nil
         setStatus(.connecting(receiverDisplayName))
 
-        let tcpOptions = NWProtocolTCP.Options()
-        tcpOptions.noDelay = true
-        let params = NWParameters(tls: nil, tcp: tcpOptions)
-        params.allowLocalEndpointReuse = true
-        params.serviceClass = .interactiveVideo
-        if let localPort = NWEndpoint.Port(rawValue: 0) {
-            params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(localInterfaceIP), port: localPort)
-        }
+        let params = makeConnectionParameters()
 
         // Scope link-local dials to the interface that owns the local IP.
         // requiredLocalEndpoint pins the source address but NOT the egress
@@ -1854,6 +2701,8 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         completion: (@MainActor @Sendable () -> Void)? = nil
     ) {
         TBSenderAutomation.suspendAutomaticReconnectAfterUserStop()
+        autoConnectSuspended = true
+        cancelKeepAliveReconnect()
         stop(
             resetStatusTo: .stopped,
             persistArrangement: persistArrangement,
@@ -1880,9 +2729,17 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         resetStatusTo status: TBDisplaySenderStatusState?,
         persistArrangement: Bool = true,
         teardownReason: String = "sender_internal_stop",
+        allowKeepAlive: Bool = true,
         teardownCompletion: (@MainActor @Sendable () -> Void)? = nil
     ) {
+        // Keep alive applies to sessions that were connected or connecting
+        // and ended without Stop; never to a cable test.
+        let keepAliveCandidate = allowKeepAlive && !isCableTesting && !isCableTestConnection
+            && teardownReason != "sender_user_stop"
+            && (connection != nil || isConnected || isStreaming)
         let connectionToClose = connection
+        TBLog.connection.notice("stop: reason=\(teardownReason, privacy: .public) connected=\(self.isConnected, privacy: .public) streaming=\(self.isStreaming, privacy: .public)")
+        stopLoopbackAudio()
         captureRestartGeneration &+= 1
         isRestartingCaptureAfterWake = false
         if persistArrangement {
@@ -1915,6 +2772,13 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         endCaptureActivity()
         pipeline?.stop()
         pipeline = nil
+        activeColorSpace = nil
+        activeLatency = nil
+        for dataConnection in dataConnections {
+            dataConnection.stateUpdateHandler = nil
+            dataConnection.cancel()
+        }
+        dataConnections = []
         releaseInjectedModifiersIfNeeded()
         remoteHeldModifierKeyCodes.removeAll()
         injectedLeftClickTracker.reset()
@@ -1950,6 +2814,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         lastCursorPacket = nil
         captureDisplayText = TBDisplaySenderL10n.captureDisplayNotAvailable(language)
         displayStateText = TBDisplaySenderL10n.displayStateNotAvailable(language)
+        if keepAliveCandidate { scheduleKeepAliveReconnect() }
     }
 
     /// Stable per-receiver discriminator: the connection address when known
@@ -2080,7 +2945,8 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                 captureSource: captureSource.title(language),
                 captureWidth: preset.width,
                 captureHeight: preset.height,
-                codec: codecName(for: helloCodecType)
+                codec: codecName(for: helloCodecType),
+                appVersion: TBDisplaySenderBuildInfo.marketingVersion
             )
         ) else { return }
         send(packet)
@@ -2093,6 +2959,20 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         ) else { return }
         TBInputDebugLog.log("sender send control mode update \(inputControlRole.rawValue) to \(receiverIP)")
         send(packet)
+    }
+
+    nonisolated static let brightnessStep = 1.0 / 16.0
+
+    func isShowing(displayID: CGDirectDisplayID) -> Bool {
+        isConnected && displayID != kCGNullDirectDisplay && session.displayID == displayID
+    }
+
+    func stepBrightness(increase: Bool) {
+        brightness = Self.steppedBrightness(from: brightness, increase: increase)
+    }
+
+    nonisolated static func steppedBrightness(from level: Double, increase: Bool) -> Double {
+        min(1, max(0, level + (increase ? brightnessStep : -brightnessStep)))
     }
 
     private func sendBrightnessUpdate() {
@@ -2122,7 +3002,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     private func sendVolumeUpdate() {
         guard let packet = TBMonitorProtocol.makeJSONPacket(
             type: .volume,
-            value: TBMonitorVolume(level: volume)
+            value: TBMonitorVolume(level: isUsingOutputDevice ? outputDeviceLevel : volume)
         ) else { return }
         send(packet)
     }
@@ -2131,15 +3011,6 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         guard let packet = TBMonitorProtocol.makeJSONPacket(
             type: .clipboard,
             value: TBMonitorClipboard(text: text)
-        ) else { return }
-        send(packet)
-    }
-
-    private func sendHeartbeat() {
-        heartbeatSequence += 1
-        guard let packet = TBMonitorProtocol.makeJSONPacket(
-            type: .heartbeat,
-            value: TBMonitorHeartbeat(sequence: heartbeatSequence)
         ) else { return }
         send(packet)
     }
@@ -2188,6 +3059,8 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                     self.drainPackets()
                 }
                 if error != nil || isDone {
+                    let failure = error.map { $0 as NSError }
+                    TBLog.connection.notice("receive: ended eof=\(isDone, privacy: .public) domain=\(failure?.domain ?? "none", privacy: .public) code=\(failure?.code ?? 0, privacy: .public)")
                     if let error {
                         self.setStatus(.connectionClosed(error.localizedDescription))
                     } else if case .startingCapture = self.statusState {
@@ -2250,6 +3123,11 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             case .heartbeat:
                 break
             case .teardown:
+                TBLog.connection.notice("receive: Receiver requested teardown")
+                // Ended on purpose on the receiver (Esc or double-click on
+                // the iMac): keep alive must not bring the picture back.
+                endedByReceiver = true
+                cancelKeepAliveReconnect()
                 setStatus(.receiverTerminatedSession)
                 stop(resetStatusTo: nil)
                 return
@@ -2649,6 +3527,19 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         receiverSupportsNightShift = profile.supportsNightShift ?? false
         receiverSupportsTrueTone = profile.supportsTrueTone ?? false
         receiverPanelText = TBDisplaySenderL10n.receiverSummary(profile, language: language)
+        versionNotice = TBVersionCheck.mismatch(
+            sender: TBDisplaySenderBuildInfo.marketingVersion,
+            receiver: profile.appVersion
+        ).map {
+            TBDisplaySenderL10n.versionNotice(
+                $0,
+                senderVersion: TBDisplaySenderBuildInfo.marketingVersion,
+                language: language
+            )
+        }
+        if let versionNotice {
+            TBLog.connection.notice("version mismatch: \(versionNotice, privacy: .public)")
+        }
         sendHello()
         sendInputControlModeUpdate()
         sendBrightnessUpdate()
@@ -2667,7 +3558,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                 }
                 self.isCableTestConnection = false
                 self.isCableTesting = false
-                self.stop(resetStatusTo: .stopped)
+                self.stop(resetStatusTo: .stopped, allowKeepAlive: false)
                 return
             }
 
@@ -2703,12 +3594,21 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                     profile.panelWidth, profile.panelHeight
                 )
             }
+            let colorSpace = TBVideoColorSpace.resolve(preference: self.colorSpacePreference, profile: profile)
+            self.activeColorSpace = colorSpace
+            self.receiverSupportsColorSpaceTags = profile.supportsColorSpaceTags == true
+            self.receiverSupportsScaledRows = profile.supportsScaledRows == true
+            TBLog.connection.info(
+                "colour: preference=\(self.colorSpacePreference.rawValue, privacy: .public) receiverTags=\(profile.supportsColorSpaceTags == true, privacy: .public) panel=\(profile.panelColorSpace ?? "unknown", privacy: .public) active=\(colorSpace?.rawValue ?? "unlabelled", privacy: .public)"
+            )
             guard self.session.create(
                 from: profile,
                 refreshRate: self.capturePreset.virtualDisplayRefreshRate,
                 modeOverride: modeOverride,
                 identity: self.captureSource.virtualDisplayIdentity(receiverKey: receiverKey),
-                receiverKey: receiverKey
+                displayName: self.macOSDisplayName,
+                receiverKey: receiverKey,
+                colorSpace: colorSpace
             ) else {
                 self.setStatus(.virtualDisplayCreationFailed)
                 self.stop(resetStatusTo: nil)
@@ -2786,6 +3686,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     }
 
     private func startCapture(for profile: TBMonitorDisplayProfile) async -> Bool {
+        await startLoopbackAudioIfAvailable()
         do {
             guard CGPreflightScreenCaptureAccess() else {
                 captureBlockedByScreenRecordingPermission = true
@@ -2806,19 +3707,66 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                 guard let resolvedDecision = resolvedCodecDecision(for: preset, profile: profile) else {
                     setStatus(.captureError(TBDisplaySenderL10n.codecUnavailable(language)))
                     TBLog.connection.error(
-                        "capture: no compatible hardware codec preset=\(preset.rawValue, privacy: .public) preference=\(self.codecPreference.rawValue, privacy: .public)"
+                        "capture: no compatible hardware codec preset=\(preset.rawValue, privacy: .public) preference=\(self.effectiveCodecPreference.rawValue, privacy: .public)"
                     )
                     return false
                 }
                 codecDecision = resolvedDecision
             }
             let codecType = codecDecision.codecType
-            let codecName = usesRawNV12 ? "NV12 RAW" : codecName(for: codecType)
+            // Lossless DPCM: whole 8- or 10-bit frames, encoded and decoded on
+            // the GPUs (upstream PR #201). A receiver that cannot decode it
+            // gets the changed-rows LZ4 mode of the same depth instead.
+            let sendsDPCM = usesRawNV12
+                && effectiveCodecPreference.usesDPCM
+                && profile.supportsDPCM == true
+            let dpcmTenBit = sendsDPCM && effectiveCodecPreference == .losslessDPCM
+            let rowsPreference: TBDisplayCodecPreference
+            switch effectiveCodecPreference {
+            case .losslessDPCM: rowsPreference = .uncompressedFull10Bit
+            case .losslessDPCM8Bit: rowsPreference = .uncompressedLZ4
+            default: rowsPreference = effectiveCodecPreference
+            }
+            // Changed rows only, when the receiver understands it. RAW_REGIONS=0
+            // turns it off for comparisons on real hardware.
+            let usesRawRegions = usesRawNV12 && !sendsDPCM
+                && profile.supportsRawRegions == true
+                && ProcessInfo.processInfo.environment["RAW_REGIONS"] != "0"
+            let compressesRawRegions = usesRawRegions
+                && rowsPreference.compressesRawFrames
+                && profile.supportsRawLZ4 == true
+            // Full 10-bit RGB needs a receiver that can show it; otherwise the
+            // 10-bit capture is dithered to 8-bit NV12 like "enhanced".
+            let sendsRawRGB10 = usesRawRegions
+                && rowsPreference.sendsFullTenBit
+                && profile.supportsRawRGB10 == true
+            let tenBitConverter: TBTenBitConverter? =
+                usesRawRegions && !sendsRawRGB10
+                && (rowsPreference.dithersTenBit || rowsPreference.sendsFullTenBit)
+                ? TBTenBitConverter() : nil
+            let capturesTenBit = dpcmTenBit || sendsRawRGB10 || tenBitConverter != nil
+            let capturesBGRA = sendsDPCM && !dpcmTenBit
+            let dataStreams = usesRawRegions && rowsPreference.usesParallelStreams && effectiveParallelStreams
+                ? await openDataStreams(for: profile)
+                : []
+            let codecName: String
+            if sendsDPCM {
+                codecName = "DPCM RGB \(dpcmTenBit ? 10 : 8)-bit, lossless"
+                    + (profile.supportsDPCMAdaptiveColor == true ? ", adaptive colour" : "")
+            } else if usesRawNV12 {
+                var parts = [sendsRawRGB10 ? "RGB 10-bit RAW" : "NV12 RAW"]
+                if compressesRawRegions { parts.append("LZ4") }
+                if tenBitConverter != nil { parts.append("10-bit dithered") }
+                if !dataStreams.isEmpty { parts.append("\(dataStreams.count) streams") }
+                codecName = parts.joined(separator: ", ")
+            } else {
+                codecName = self.codecName(for: codecType)
+            }
             activeCodecType = usesRawNV12 ? nil : codecType
             activeCodecName = codecName
             if codecDecision.usedFallback {
                 TBLog.connection.notice(
-                    "capture: codec fallback preference=\(self.codecPreference.rawValue, privacy: .public) selected=\(codecName, privacy: .public)"
+                    "capture: codec fallback preference=\(self.effectiveCodecPreference.rawValue, privacy: .public) selected=\(codecName, privacy: .public)"
                 )
             }
             guard let connection else { return false }
@@ -2834,6 +3782,17 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                 displayName: session.displayName,
                 displayID: session.displayID,
                 usesRawNV12: usesRawNV12,
+                usesRawRegions: usesRawRegions,
+                compressesRawRegions: compressesRawRegions,
+                sendsRawRGB10: sendsRawRGB10,
+                dataConnections: dataStreams,
+                tenBitConverter: tenBitConverter,
+                sendsDPCM: sendsDPCM,
+                dpcmTenBit: dpcmTenBit,
+                dpcmAdaptiveColor: sendsDPCM && profile.supportsDPCMAdaptiveColor == true,
+                colorSpace: activeColorSpace,
+                latencyMode: latencyMode,
+                scaledRowsAllowed: profile.supportsScaledRows == true,
                 ackAlreadySent: sessionAckSent,
                 onFirstFrame: { [weak self] in
                     Task { @MainActor in self?.handleFirstEncodedFrame() }
@@ -2841,7 +3800,8 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             )
             guard pipeline.start() else { return false }
             self.pipeline = pipeline
-            TBLog.connection.info("capture: pipeline started preset=\(preset.rawValue, privacy: .public) source=\(String(describing: self.captureSource), privacy: .public) codec=\(codecName, privacy: .public) rawNV12=\(usesRawNV12, privacy: .public)")
+            activeLatency = pipeline.appliedLatency
+            TBLog.connection.info("capture: pipeline started preset=\(preset.rawValue, privacy: .public) source=\(String(describing: self.captureSource), privacy: .public) codec=\(codecName, privacy: .public) rawNV12=\(usesRawNV12, privacy: .public) rawRegions=\(usesRawRegions, privacy: .public)")
 
             let display: SCDisplay
             if captureSource == .desktopMirror {
@@ -2850,7 +3810,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                     return await startDirectDisplayStream(displayID: session.displayID, preset: preset)
                 } else if let mirrorDisplay = try await resolveMirrorCaptureDisplay() {
                     display = mirrorDisplay
-                } else if let fallbackDisplayID = directMirrorFallbackDisplayID() {
+                } else if !usesRawNV12, let fallbackDisplayID = directMirrorFallbackDisplayID() {
                     TBLog.connection.warning("capture: no virtual ScreenCaptureKit display; using direct fallback id=\(fallbackDisplayID, privacy: .public)")
                     return await startDirectDisplayStream(displayID: fallbackDisplayID, preset: preset)
                 } else {
@@ -2874,12 +3834,20 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             configuration.height = preset.height
             configuration.minimumFrameInterval = CMTime(value: 1, timescale: Int32(preset.captureRequestFrameRate))
             configuration.queueDepth = preset.queueDepth
-            configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            configuration.pixelFormat = capturesTenBit
+                ? TBTenBitConverter.sourcePixelFormat
+                : capturesBGRA ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
             configuration.shouldBeOpaque = true
+            if let colorSpace = activeColorSpace {
+                // Capture in the session's colour space with the BT.709 matrix
+                // the Receiver's shader uses.
+                configuration.colorSpaceName = colorSpace.cgColorSpaceName
+                configuration.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
+            }
             configuration.showsCursor = !usesCursorOverlay
             configuration.scalesToFit = true
             configuration.captureResolution = preset.captureResolution
-            configuration.capturesAudio = shouldRelayAudio
+            configuration.capturesAudio = shouldCaptureSystemAudio
             configuration.excludesCurrentProcessAudio = true
             configuration.sampleRate = 48000
             configuration.channelCount = 2
@@ -2907,6 +3875,8 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             delegate.onError = { [weak self] error in
                 Task { @MainActor [weak self] in
                     guard let self, self.pipeline === pipeline else { return }
+                    let failure = error as NSError
+                    TBLog.connection.error("capture: delegate stopped domain=\(failure.domain, privacy: .public) code=\(failure.code, privacy: .public)")
                     self.setStatus(.captureError(self.formattedCaptureErrorMessage(for: error)))
                     self.stop(resetStatusTo: nil)
                 }
@@ -2921,7 +3891,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                 type: .screen,
                 sampleHandlerQueue: pipeline.queue
             )
-            if shouldRelayAudio {
+            if shouldCaptureSystemAudio {
                 try stream.addStreamOutput(
                     delegate,
                     type: .audio,
@@ -2948,6 +3918,50 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
 
     /// Waking a headless graphical session is asynchronous. Poll briefly for a
     /// receiver-native ScreenCaptureKit surface before using the direct fallback.
+    /// Opens extra connections to the receiver for raw frames, each starting
+    /// with the receiver's stream token. Returns the ones that came up within
+    /// two seconds; an empty list means raw frames use the session connection.
+    private func openDataStreams(for profile: TBMonitorDisplayProfile) async -> [NWConnection] {
+        let alive = dataConnections.filter { $0.state == .ready }
+        if !alive.isEmpty { return alive }
+        for dataConnection in dataConnections { dataConnection.cancel() }
+        dataConnections = []
+
+        guard let token = profile.streamToken, !token.isEmpty,
+              let available = profile.rawDataStreams, available > 0,
+              let endpoint = connection?.endpoint,
+              let hello = TBMonitorProtocol.makeJSONPacket(
+                type: .dataStreamHello,
+                value: TBMonitorDataStreamHello(token: token)
+              ) else { return [] }
+
+        let count = min(4, available)
+        let candidates = (0..<count).map { _ in
+            NWConnection(to: endpoint, using: makeConnectionParameters())
+        }
+        let ready = await TBDataStreamOpener.open(candidates, hello: hello, queue: connectionQueue, timeout: 2)
+        for (index, candidate) in candidates.enumerated() where !ready.contains(index) {
+            candidate.stateUpdateHandler = nil
+            candidate.cancel()
+        }
+        let opened = ready.sorted().map { candidates[$0] }
+        TBLog.connection.info("capture: \(opened.count, privacy: .public) of \(count, privacy: .public) data streams ready")
+        dataConnections = opened
+        return opened
+    }
+
+    private func makeConnectionParameters() -> NWParameters {
+        let tcpOptions = NWProtocolTCP.Options()
+        tcpOptions.noDelay = true
+        let params = NWParameters(tls: nil, tcp: tcpOptions)
+        params.allowLocalEndpointReuse = true
+        params.serviceClass = .interactiveVideo
+        if let localPort = NWEndpoint.Port(rawValue: 0) {
+            params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(localInterfaceIP), port: localPort)
+        }
+        return params
+    }
+
     private func resolveMirrorCaptureDisplay() async throws -> SCDisplay? {
         for attempt in 0..<30 {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -3017,7 +4031,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     private func startAuxiliaryAudioCapture(preferredDisplayID: CGDirectDisplayID) async {
         guard Self.needsAuxiliaryAudioCapture(
             usingDirectDisplayStream: true,
-            shouldRelayAudio: shouldRelayAudio
+            shouldRelayAudio: shouldCaptureSystemAudio
         ) else { return }
 
         do {
@@ -3189,6 +4203,9 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     /// override can enable it, so older builds never receive unknown frames.
     private func rawNV12Enabled(for profile: TBMonitorDisplayProfile) -> Bool {
         guard profile.supportsRawNV12 == true else { return false }
+        // The headless path captures BGRA through CGDisplayStream, not NV12.
+        guard !headlessMirrorUsesVirtualDisplay else { return false }
+        if effectiveCodecPreference.usesRawFrames { return true }
         guard let value = ProcessInfo.processInfo.environment["RAW"]?.lowercased() else { return false }
         return value == "1" || value == "true"
     }
@@ -3808,10 +4825,13 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
 
     private func startHeartbeat() {
         heartbeatTimer?.invalidate()
-        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.sendHeartbeat()
-            }
+        guard let connection else { return }
+        // Capture this connection, not mutable session state or the main actor.
+        heartbeatTimer = TBHeartbeatTimer.scheduled { [weak connection] sequence in
+            guard let connection, let packet = TBMonitorProtocol.makeJSONPacket(
+                type: .heartbeat, value: TBMonitorHeartbeat(sequence: sequence)
+            ) else { return }
+            connection.send(content: packet, completion: .contentProcessed { _ in })
         }
     }
 
@@ -3827,7 +4847,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                 guard isStreaming, !sessionAckSent else { return }
                 let sentFrames = self.pipeline?.sentFramesSnapshot ?? 0
                 TBLog.connection.error("capture: first-frame timeout preset=\(self.capturePreset.rawValue, privacy: .public) source=\(String(describing: self.captureSource), privacy: .public) connected=\(self.isConnected, privacy: .public) sentFrames=\(sentFrames, privacy: .public)")
-                if self.capturePreset == .retina4k60 || self.capturePreset == .native5k || self.capturePreset == .native5k60Experimental {
+                if self.capturePreset.width >= 4096 && self.capturePreset.codecType == kCMVideoCodecType_HEVC {
                     setStatus(.hevcNoFrames)
                 } else {
                     setStatus(.noFirstFrame)
@@ -3881,7 +4901,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     }
 
     private func processAudio(_ sampleBuffer: CMSampleBuffer) {
-        guard shouldRelayAudio else { return }
+        guard shouldCaptureSystemAudio else { return }
         guard let data = audioConverter.convert(sampleBuffer: sampleBuffer) else { return }
         let packet = TBMonitorProtocol.makePacket(type: .audioFrame, payload: data)
         send(packet)
@@ -3889,6 +4909,67 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
 
     private var shouldRelayAudio: Bool {
         audioEnabled && audioAddonAvailable
+    }
+
+    /// System capture stays off while this session reads the output device. It
+    /// remains the fallback if the driver is missing or access is denied.
+    private var shouldCaptureSystemAudio: Bool {
+        shouldRelayAudio && loopbackAudioSubscription == nil
+    }
+
+    private func startLoopbackAudioIfAvailable() async {
+        guard shouldRelayAudio,
+              audioOutputDeviceAvailable,
+              audioSource == .outputDevice,
+              loopbackAudioSubscription == nil else { return }
+
+        guard TBAudioLoopbackCapture.isDriverInstalled else {
+            TBLog.connection.warning("audio: output device missing; using system audio capture")
+            return
+        }
+
+        guard await TBAudioLoopbackCapture.requestMicrophoneAccess() else {
+            TBLog.connection.warning("audio: microphone access denied; using system audio capture")
+            return
+        }
+        guard connection != nil, loopbackAudioSubscription == nil else { return }
+
+        loopbackAudioSubscription = TBAudioLoopbackCapture.shared.subscribe(
+            audio: { [weak self] data in
+                guard let self else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.sendLoopbackAudio(data)
+                    }
+                }
+            },
+            volume: { [weak self] level in
+                guard let self else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.outputDeviceLevel = level
+                        self.sendVolumeUpdate()
+                    }
+                }
+            }
+        )
+        // The Mac's volume for this device now drives the receiver's speaker volume.
+        outputDeviceLevel = TBAudioLoopbackCapture.currentOutputLevel() ?? 1
+        sendVolumeUpdate()
+        if selectsAudioOutputOnConnect, loopbackAudioSubscription != nil {
+            TBAudioLoopbackCapture.selectAsDefaultOutput()
+        }
+    }
+
+    private func stopLoopbackAudio() {
+        guard let subscription = loopbackAudioSubscription else { return }
+        loopbackAudioSubscription = nil
+        TBAudioLoopbackCapture.shared.unsubscribe(subscription)
+    }
+
+    private func sendLoopbackAudio(_ data: Data) {
+        guard shouldRelayAudio else { return }
+        send(TBMonitorProtocol.makePacket(type: .audioFrame, payload: data))
     }
 
     private func send(_ packet: Data) {

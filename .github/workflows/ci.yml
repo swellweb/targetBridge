@@ -2,7 +2,7 @@ name: CI Build Verification
 
 on:
   push:
-    branches: [ main, 3.1-maint, maint-3.5, maint-3.6, 3.2-dev, dev-3.3.0, dev-3.4.0, dev-3.6.0 ]
+    branches: [ main, 3.1-maint, maint-3.5, maint-3.6, 3.2-dev, dev-3.3.0, dev-3.4.0, dev-3.6.0, upgrades, performance, '4.0', legacy-receiver, 'feature/**' ]
   pull_request:
     branches: [ main, 3.1-maint, maint-3.5, maint-3.6, 3.2-dev, dev-3.3.0, dev-3.4.0, dev-3.6.0 ]
 
@@ -14,8 +14,12 @@ jobs:
         include:
           - os: macos-15-intel
             arch: x86_64
-          - os: macos-15
+          # Apple Silicon is built on Intel runners: GitHub's Apple Silicon
+          # runners are often unavailable. Tests run in the Intel job, and
+          # again on Apple Silicon in the workflow test-apple-silicon.yml.
+          - os: macos-15-intel
             arch: arm64
+            cross: true
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout Code
@@ -23,7 +27,10 @@ jobs:
 
       - name: Install Tools
         run: |
-          brew install jq xcodegen
+          # Homebrew has no ready-made packages for Intel Macs any more: keep
+          # the runner's cmake instead of compiling a newer one for 30+ minutes.
+          export HOMEBREW_NO_INSTALL_UPGRADE=1
+          brew install cmake jq xcodegen
 
       - name: Test Localization Checker
         run: ./TargetBridge-Shared/scripts/test_localizations.sh
@@ -35,10 +42,24 @@ jobs:
       - name: Build Sender App
         run: |
           cd TargetBridge-Sender
-          ./scripts/build_targetbridge_sender_app.sh
+          TB_SENDER_ARCH="${{ matrix.arch }}" ./scripts/build_targetbridge_sender_app.sh
           file ../build/TargetBridge.app/Contents/MacOS/TargetBridge | grep -q "${{ matrix.arch }}"
+          file ../build/TargetBridge.app/Contents/PlugIns/TargetBridgeAudio.driver/Contents/MacOS/TargetBridgeAudio | grep -q "${{ matrix.arch }}"
+
+      - name: Zip Sender App
+        run: |
+          cd build
+          zip -ry TargetBridge-${{ matrix.arch }}.app.zip TargetBridge.app
+
+      - name: Upload Sender App
+        uses: actions/upload-artifact@v7
+        with:
+          name: TargetBridge-${{ matrix.arch }}
+          path: build/TargetBridge-${{ matrix.arch }}.app.zip
+          retention-days: 7
 
       - name: Run Sender Unit Tests
+        if: ${{ !matrix.cross }}
         run: |
           cd TargetBridge-Sender
           xcodebuild test -project TargetBridge.xcodeproj -scheme TBDisplaySender -destination 'platform=macOS' -derivedDataPath .build/DerivedData
@@ -50,25 +71,65 @@ jobs:
         run: ruby review-tools/codec_capability_probe.rb
 
       - name: Check Sender Permission Probe
+        if: ${{ !matrix.cross }}
         run: ruby TargetBridge-Sender/scripts/test_permission_status.rb sender build/TargetBridge.app/Contents/MacOS/TargetBridge
 
+  # Three Receivers, named by processor and lowest supported macOS:
+  #   Apple silicon, macOS 15 Sequoia and later
+  #   Intel,         macOS 15 Sequoia and later
+  #   Intel,         macOS 10.14 Mojave and later
+  # All three bundle a minimal SDL2 and FFmpeg built from source by
+  # build_receiver_deps.sh for their processor and minimum macOS.
+  # Each build fails if any bundled part needs a newer macOS than its name.
   build-receiver:
-    name: Build Receiver (${{ matrix.os }} - ${{ matrix.arch }})
+    name: Build Receiver (${{ matrix.label }})
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: macos-15-intel
-            arch: x86_64
-          - os: macos-15
             arch: arm64
+            cross: true
+            label: AppleSilicon-macOS15-Sequoia-and-later
+            max_min_os: "15.0"
+          - os: macos-15-intel
+            arch: x86_64
+            label: Intel-macOS15-Sequoia-and-later
+            max_min_os: "15.0"
+          - os: macos-15-intel
+            arch: x86_64
+            label: Intel-macOS10.14-Mojave-and-later
+            max_min_os: "10.14"
     runs-on: ${{ matrix.os }}
+    env:
+      DEPS_PREFIX: ${{ github.workspace }}/receiver-deps
     steps:
       - name: Checkout Code
         uses: actions/checkout@v6
 
-      - name: Install Dependencies
+      - name: Install Build Tools
         run: |
-          brew install ffmpeg jq sdl2 sdl3 dylibbundler
+          # Homebrew has no ready-made packages for Intel Macs any more: keep
+          # the runner's cmake instead of compiling a newer one for 30+ minutes.
+          export HOMEBREW_NO_INSTALL_UPGRADE=1
+          brew install pkgconf nasm cmake jq dylibbundler
+
+      # Our own minimal SDL2 and FFmpeg (H.264/HEVC + VideoToolbox, swscale)
+      # instead of Homebrew's complete FFmpeg: about 8 MB instead of 53 MB.
+      - name: Cache Libraries
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: receiver-deps
+          key: receiver-deps-${{ matrix.arch }}-${{ matrix.max_min_os }}-sdl2-2.30.9-ffmpeg-7.1-${{ hashFiles('TargetBridge-Receiver/scripts/build_receiver_deps.sh') }}
+
+      - name: Build SDL2 and FFmpeg
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.max_min_os }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bash TargetBridge-Receiver/scripts/build_receiver_deps.sh "$DEPS_PREFIX"
 
       - name: Check Localizations
         run: |
@@ -80,12 +141,84 @@ jobs:
           make test
 
       - name: Build Receiver App
+        timeout-minutes: 15
+        env:
+          # Fail if a bundled part needs a newer macOS than the name says.
+          TARGETBRIDGE_RECEIVER_MAX_MIN_OS: ${{ matrix.max_min_os }}
         run: |
+          export MACOSX_DEPLOYMENT_TARGET="${{ matrix.max_min_os }}"
+          export TARGETBRIDGE_ARCH="${{ matrix.arch }}"
+          export PKG_CONFIG_PATH="$DEPS_PREFIX/lib/pkgconfig"
+          export DYLD_FALLBACK_LIBRARY_PATH="$DEPS_PREFIX/lib"
+          export TARGETBRIDGE_LIBRARY_DIR="$DEPS_PREFIX/lib"
+          if [[ "${{ matrix.max_min_os }}" == "10.14" ]]; then
+            # Any macOS API newer than 10.14 used without an availability
+            # check fails the build; -k reports every file's errors at once.
+            export CFLAGS=-Werror=unguarded-availability-new
+            export MAKEFLAGS=-k
+          fi
           cd TargetBridge-Receiver
           ./scripts/build_tbreceiver_c_app.sh
+          # Built for the intended processor (also when built on another one).
+          file "../build/TargetBridge Receiver.app/Contents/MacOS/TargetBridgeReceiver" | grep -q "${{ matrix.arch }}"
+
+      - name: Show Minimum macOS
+        run: |
+          /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "build/TargetBridge Receiver.app/Contents/Info.plist"
+
+      - name: Zip Receiver App
+        run: |
+          cd build
+          zip -ry TargetBridge-Receiver-${{ matrix.label }}.app.zip "TargetBridge Receiver.app"
+
+      - name: Upload Receiver App
+        uses: actions/upload-artifact@v7
+        with:
+          name: TargetBridge-Receiver-${{ matrix.label }}
+          path: build/TargetBridge-Receiver-${{ matrix.label }}.app.zip
+          retention-days: 7
 
       - name: Check Cooperative Drain Under Sanitizers
         run: ruby review-tools/drain_budget_probe.rb
 
       - name: Check Receiver Permission Probe
+        if: ${{ !matrix.cross }}
         run: ruby TargetBridge-Sender/scripts/test_permission_status.rb receiver 'build/TargetBridge Receiver.app/Contents/MacOS/TargetBridgeReceiver'
+
+  # legacy-receiver: keep the newest builds in a draft release, so they can
+  # be downloaded without the artifact storage (drafts are visible only to
+  # people with write access to the repository).
+  publish-draft:
+    name: Update draft release with the newest builds
+    if: github.event_name == 'push' && github.ref == 'refs/heads/legacy-receiver'
+    needs: [ build-sender, build-receiver ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: TargetBridge-*
+          path: ./artifacts
+          merge-multiple: true
+
+      - name: Replace the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ls -la artifacts
+          TAG="legacy-receiver-latest"
+          # Remove the previous draft with this tag (drafts only).
+          for id in $(gh api "repos/$REPO/releases?per_page=100" \
+                        --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id"); do
+            gh api -X DELETE "repos/$REPO/releases/$id"
+          done
+          gh release create "$TAG" artifacts/*.app.zip \
+            --repo "$REPO" \
+            --draft \
+            --target "${{ github.sha }}" \
+            --title "legacy-receiver ${GITHUB_SHA::7} ($(date -u +%Y-%m-%d))" \
+            --notes "Builds of legacy-receiver at ${GITHUB_SHA::7}. Draft: visible only to people with write access."

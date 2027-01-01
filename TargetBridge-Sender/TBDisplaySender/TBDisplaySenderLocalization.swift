@@ -530,6 +530,96 @@ enum TBDisplaySenderL10n {
         text("sender.codec.hint.\(preference.rawValue)", language)
     }
 
+    static func versionNotice(
+        _ mismatch: TBVersionCheck.Mismatch,
+        senderVersion: String,
+        language: TBDisplaySenderLanguage
+    ) -> String {
+        switch mismatch {
+        case .receiverOlder(let receiver?):
+            return text("sender.version.receiver_older", language, ["sender": senderVersion, "receiver": receiver])
+        case .receiverOlder(nil):
+            return text("sender.version.receiver_unknown", language, ["sender": senderVersion])
+        case .senderOlder(let receiver):
+            return text("sender.version.sender_older", language, ["sender": senderVersion, "receiver": receiver])
+        }
+    }
+
+    static func downloadUpdate(_ language: TBDisplaySenderLanguage) -> String {
+        text("sender.version.download", language)
+    }
+
+    static func codecSetByProfile(_ language: TBDisplaySenderLanguage) -> String {
+        text("sender.codec.set_by_profile", language)
+    }
+
+    static func parallelStreams(_ language: TBDisplaySenderLanguage) -> String {
+        text("sender.parallel_streams.title", language)
+    }
+
+    static func parallelStreamsHint(_ language: TBDisplaySenderLanguage) -> String {
+        text("sender.parallel_streams.hint", language)
+    }
+
+    static func colorSpace(_ language: TBDisplaySenderLanguage) -> String {
+        text("sender.color_space.title", language)
+    }
+
+    static func colorSpacePreferenceTitle(_ preference: TBVideoColorSpacePreference,
+                                          language: TBDisplaySenderLanguage) -> String {
+        switch preference {
+        case .automatic: return text("sender.color_space.automatic", language)
+        case .sRGB: return text("sender.color_space.srgb", language)
+        case .displayP3: return text("sender.color_space.display_p3", language)
+        }
+    }
+
+    /// The hint, plus what the running session uses.
+    static func colorSpaceDetails(active: TBVideoColorSpace?,
+                                  receiverSupportsTags: Bool?,
+                                  streaming: Bool,
+                                  language: TBDisplaySenderLanguage) -> String {
+        let hint = text("sender.color_space.hint", language)
+        guard streaming else { return hint }
+        if let active {
+            return hint + " " + text("sender.color_space.active", language, ["space": active.title])
+        }
+        if receiverSupportsTags == false {
+            return hint + " " + text("sender.color_space.unlabelled", language)
+        }
+        return hint
+    }
+
+    /// Explains the three latency settings for the chosen compression, always
+    /// in the menu's order (Standard, Balanced, Low), and what the running
+    /// stream applies.
+    static func latencyDetails(selected: TBLatencyMode,
+                               target: TBLatencyTarget,
+                               receiverSupportsScaledRows: Bool?,
+                               active: TBLatencyMode?,
+                               streaming: Bool,
+                               language: TBDisplaySenderLanguage) -> String {
+        let group: String
+        switch target {
+        case .none: return text("sender.latency.none", language)
+        case .encoder: group = "encoder"
+        case .rows: group = "rows"
+        }
+        var lines = TBLatencyMode.allCases.map { mode in
+            text("sender.latency.\(mode.rawValue)", language) + ": "
+                + text("sender.latency.\(group).\(mode.rawValue)", language)
+        }
+        if target == .rows, selected != .standard, receiverSupportsScaledRows == false {
+            lines.append(text("sender.latency.rows.unsupported", language))
+        }
+        if streaming, selected != .standard, let active {
+            lines.append(active == selected
+                ? text("sender.latency.active", language)
+                : text("sender.latency.unavailable", language))
+        }
+        return lines.joined(separator: "\n")
+    }
+
     static func codecUnavailable(_ language: TBDisplaySenderLanguage) -> String {
         text("sender.codec.unavailable", language)
     }
@@ -603,26 +693,8 @@ enum TBDisplaySenderL10n {
 }
 
 extension TBDisplayCapturePreset {
+    /// Resolution and frame rate ("5K 48 Hz"); names are not translated.
     func title(_ language: TBDisplaySenderLanguage) -> String {
-        switch self {
-        case .standard1080p:
-            return TBDisplaySenderL10n.text("sender.profile.full_hd", language)
-        case .smooth1080p60:
-            return TBDisplaySenderL10n.text("sender.profile.full_hd_60", language)
-        case .standard1440p:
-            return TBDisplaySenderL10n.text("sender.profile.standard", language)
-        case .smooth1440p60:
-            return TBDisplaySenderL10n.text("sender.profile.smooth", language)
-        case .smooth1800p60:
-            return TBDisplaySenderL10n.text("sender.profile.smooth_plus", language)
-        case .crisp2160p60:
-            return TBDisplaySenderL10n.text("sender.profile.crisp", language)
-        case .retina4k60:
-            return TBDisplaySenderL10n.text("sender.profile.retina_4k", language)
-        case .native5k:
-            return TBDisplaySenderL10n.text("sender.profile.native_5k", language)
-        case .native5k60Experimental:
-            return TBDisplaySenderL10n.text("sender.profile.native_5k_60_experimental", language)
-        }
+        title
     }
 }

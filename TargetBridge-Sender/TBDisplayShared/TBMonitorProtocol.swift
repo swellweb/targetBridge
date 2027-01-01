@@ -9,6 +9,18 @@ enum TBMonitorPacketType: UInt8 {
     case frame = 0x21
     case rawFrame = 0x22   // Uncompressed NV12 planes (raw passthrough mode)
     case audioFrame = 0x23
+    /// Changed rows of a raw NV12 frame, optionally LZ4-compressed. Only sent
+    /// to receivers that advertise `supportsRawRegions`.
+    case rawRegions = 0x24
+    /// First packet on an extra data connection, carrying the receiver's stream token.
+    case dataStreamHello = 0x25
+    /// One part of a raw frame sent over parallel data streams.
+    case rawRegionsPart = 0x26
+    /// A whole frame, losslessly compressed with tile-DPCM (TBD2; see
+    /// TargetBridge-Shared/codec/tb_dpcm.h). Only to receivers that advertise
+    /// supportsDPCM. Upstream pull request #201 uses 0x25, which is the data
+    /// stream hello here.
+    case rawDPCM = 0x27
     case heartbeat = 0x30
     case teardown = 0x31
     case cursor = 0x32
@@ -30,6 +42,8 @@ struct TBMonitorHelloReceiver: Codable {
     var captureWidth: Int?
     var captureHeight: Int?
     var codec: String?
+    /// Sender app version, so the Receiver can point out a mismatch.
+    var appVersion: String?
 }
 
 struct TBMonitorDisplayProfile: Codable {
@@ -45,17 +59,50 @@ struct TBMonitorDisplayProfile: Codable {
     var supportsHEVCDecode: Bool?
     var supportsHEVCSoftwareDecode: Bool?
     var supportsRawNV12: Bool?
+    /// Receiver understands packet type 0x24 (changed rows only).
+    var supportsRawRegions: Bool?
+    /// Receiver can decode LZ4-compressed bands in packet type 0x24.
+    var supportsRawLZ4: Bool?
+    /// Receiver can show full 10-bit RGB raw frames (format 2 in packet 0x24/0x26).
+    var supportsRawRGB10: Bool?
+    /// How many extra data connections the receiver accepts for raw frames.
+    var rawDataStreams: Int?
+    /// Token a data connection must present in its first packet.
+    var streamToken: String?
+    /// Receiver app version (4.0 and later).
+    var appVersion: String?
     var inputMonitoringTrusted: Bool?
     var accessibilityTrusted: Bool?
     /// Optional so older receivers still decode; absent means "cannot".
     var supportsNightShift: Bool?
     var supportsTrueTone: Bool?
+    /// The Receiver tags its video layer with the colour space announced in
+    /// the session ack (TargetBridge Metal renderer only).
+    var supportsColorSpaceTags: Bool?
+    /// "displayP3" when the Receiver's panel shows the P3 gamut, else "srgb".
+    var panelColorSpace: String?
+    /// The Receiver decodes lossless DPCM frames (TBD2) on its GPU.
+    var supportsDPCM: Bool?
+    /// It also understands TBD2's adaptive colour extension.
+    var supportsDPCMAdaptiveColor: Bool?
+    /// Can enlarge changed rows sent at half or quarter size (latency setting).
+    var supportsScaledRows: Bool?
+}
+
+struct TBMonitorDataStreamHello: Codable {
+    var token: String
 }
 
 struct TBMonitorCreateSessionAck: Codable {
     var accepted: Bool
     var displayName: String
     var displayID: UInt32
+    /// Colour space of the video ("srgb" / "displayP3"); absent when the
+    /// session is not colour-labelled.
+    var colorSpace: String? = nil
+    /// Latency setting the stream applies ("balanced" / "low"); absent for
+    /// standard. Shown in the Receiver's statistics only.
+    var latency: String? = nil
 }
 
 struct TBMonitorUILanguageUpdate: Codable {
@@ -143,6 +190,17 @@ enum TBMonitorProtocol {
         appendBE32(&packet, UInt32(1 + payload.count))
         packet.append(type.rawValue)
         packet.append(payload)
+        return packet
+    }
+
+    /// Same, from bytes the caller only borrows (e.g. an encoder's buffer).
+    static func makePacket(type: TBMonitorPacketType, payloadBytes: UnsafeBufferPointer<UInt8>) -> Data {
+        var packet = Data(capacity: 5 + payloadBytes.count)
+        appendBE32(&packet, UInt32(1 + payloadBytes.count))
+        packet.append(type.rawValue)
+        if let base = payloadBytes.baseAddress {
+            packet.append(base, count: payloadBytes.count)
+        }
         return packet
     }
 

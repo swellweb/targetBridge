@@ -8,6 +8,14 @@ struct TBDisplayProfileSettings: Equatable {
     /// is applied. A display profile should tune video without silently
     /// disabling audio for future sessions.
     let audioEnabled: Bool?
+    /// Compression, parallel connections and colour space the profile was
+    /// designed for: Automatic picks H.264 or HEVC for the resolution and
+    /// frame rate (8-bit, one connection). Applied when the profile is
+    /// clicked; the user can change them afterwards.
+    var codecPreference: TBDisplayCodecPreference = .automatic
+    var parallelStreams: Bool = true
+    var colorSpacePreference: TBVideoColorSpacePreference = .automatic
+    var latencyMode: TBLatencyMode = .standard
 }
 
 enum TBDisplayProfile: String, CaseIterable, Identifiable, Codable {
@@ -22,23 +30,28 @@ enum TBDisplayProfile: String, CaseIterable, Identifiable, Codable {
         case .work5K:
             return TBDisplayProfileSettings(
                 captureSource: .extendedDesktop,
-                capturePreset: .native5k,
+                capturePreset: .native5k60,
                 matchRenderToStream: true,
-                audioEnabled: nil
+                audioEnabled: nil,
+                codecPreference: .uncompressedEnhanced,
+                parallelStreams: true,
+                latencyMode: .standard
             )
         case .lowLatency:
             return TBDisplayProfileSettings(
                 captureSource: .desktopMirror,
                 capturePreset: .smooth1440p60,
                 matchRenderToStream: false,
-                audioEnabled: nil
+                audioEnabled: nil,
+                latencyMode: .low
             )
         case .presentation:
             return TBDisplayProfileSettings(
                 captureSource: .desktopMirror,
                 capturePreset: .standard1440p,
                 matchRenderToStream: false,
-                audioEnabled: true
+                audioEnabled: true,
+                latencyMode: .balanced
             )
         }
     }

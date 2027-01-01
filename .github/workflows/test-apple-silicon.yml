@@ -1,0 +1,47 @@
+name: Tests on Apple Silicon
+
+# The unit tests on a real Apple Silicon Mac: CI Build Verification compiles
+# for Apple Silicon on Intel runners and can't run what it built.
+#
+# A workflow of its own, so its result never changes the result of the build
+# run: GitHub's Apple Silicon runners are often unavailable, and a job that
+# never gets a machine is cancelled and fails its run whatever
+# continue-on-error says. A failed or cancelled run here means "not tested on
+# Apple Silicon", not "the build is broken".
+
+on:
+  push:
+    branches: [ main, 3.1-maint, maint-3.5, maint-3.6, 3.2-dev, dev-3.3.0, dev-3.4.0, dev-3.6.0, upgrades, performance, '4.0', legacy-receiver, 'feature/**' ]
+  pull_request:
+    branches: [ main, 3.1-maint, maint-3.5, maint-3.6, 3.2-dev, dev-3.3.0, dev-3.4.0, dev-3.6.0 ]
+
+jobs:
+  test-apple-silicon:
+    name: Tests on Apple Silicon
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Show Processor
+        run: |
+          uname -m
+          [[ "$(uname -m)" == "arm64" ]]
+
+      # Pure C, no SDL2 or FFmpeg needed.
+      - name: Run Receiver Tests
+        run: |
+          cd TargetBridge-Receiver/TBReceiverC
+          make test
+
+      - name: Install Tools
+        run: |
+          export HOMEBREW_NO_INSTALL_UPGRADE=1
+          command -v xcodegen >/dev/null || brew install xcodegen
+
+      - name: Run Sender Unit Tests
+        run: |
+          cd TargetBridge-Sender
+          xcodegen generate
+          xcodebuild test -project TargetBridge.xcodeproj -scheme TBDisplaySender -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/DerivedData

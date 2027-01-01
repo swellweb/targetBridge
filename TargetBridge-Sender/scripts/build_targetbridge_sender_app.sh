@@ -31,6 +31,11 @@ if [[ -n "${TB_SENDER_BUILD:-}" ]]; then
   BUILD_SETTINGS+=("CURRENT_PROJECT_VERSION=$TB_SENDER_BUILD")
 fi
 
+# TB_SENDER_ARCH builds for another processor (Apple Silicon on Intel).
+if [[ -n "${TB_SENDER_ARCH:-}" ]]; then
+  BUILD_SETTINGS+=("ARCHS=$TB_SENDER_ARCH" "ONLY_ACTIVE_ARCH=NO")
+fi
+
 xcodegen generate
 
 # Package a standalone app, not Xcode's preview executor plus unsigned debug
@@ -50,6 +55,10 @@ mkdir -p "$DEST_DIR"
 STAGING_DIR=$(mktemp -d "$DEST_DIR/.sender-signing.XXXXXX")
 STAGED_APP="$STAGING_DIR/TargetBridge.app"
 ditto "$SOURCE_APP" "$STAGED_APP"
+echo "Embedding TargetBridge Audio driver..."
+"$SCRIPT_DIR/build_audio_driver.sh"
+mkdir -p "$STAGED_APP/Contents/PlugIns"
+ditto "$DEST_DIR/TargetBridgeAudio.driver" "$STAGED_APP/Contents/PlugIns/TargetBridgeAudio.driver"
 echo "Cleaning extended attributes..."
 xattr -cr "$STAGED_APP"
 echo "Signing sender application..."

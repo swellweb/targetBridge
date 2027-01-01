@@ -30,6 +30,7 @@ void tb_parser_init(struct tb_parser *p, tb_pkt_cb cb, void *ud) {
     p->cap = 0;
     p->cb  = cb;
     p->ud  = ud;
+    p->max_packet = 0;
 }
 
 void tb_parser_free(struct tb_parser *p) {
@@ -70,7 +71,10 @@ int tb_parser_feed_until(struct tb_parser *p, const uint8_t *data, size_t n,
     int yielded = 0;
     while (p->len - off >= TB_HDR_BYTES) {
         uint32_t pkt_len = read_be32(p->buf + off);
-        if (pkt_len < 1 || pkt_len > 64 * 1024 * 1024) {  /* sanity */
+        /* Read the limit for every packet: the callback may raise it (a data
+         * stream's limit is small until its first packet proved the token). */
+        const uint32_t max_packet = p->max_packet ? p->max_packet : TB_MAX_PACKET_BYTES;
+        if (pkt_len < 1 || pkt_len > max_packet) {  /* sanity */
             fprintf(stderr, "[net] bad pkt_len=%u\n", pkt_len);
             return -1;
         }
@@ -108,6 +112,17 @@ int tb_parser_feed_until(struct tb_parser *p, const uint8_t *data, size_t n,
 
 /* ---- Server ----------------------------------------------------------- */
 
+/* The largest receive buffer the system allows, up to 16 MiB (macOS caps it
+ * at kern.ipc.maxsockbuf, 8 MiB by default). Only for the parallel data
+ * connections of the uncompressed modes: the kernel keeps receiving a whole
+ * 5K frame while the Receiver draws the previous one. The main connection
+ * keeps the 4 MiB of tb_net_accept, which limits stale H.264/HEVC video. */
+void tb_net_set_large_rcvbuf(int fd) {
+    for (int size = 16 * 1024 * 1024; size >= 1024 * 1024; size /= 2) {
+        if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size)) == 0) return;
+    }
+}
+
 int tb_net_listen(uint16_t port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) { perror("[net] socket"); return -1; }
@@ -115,6 +130,10 @@ int tb_net_listen(uint16_t port) {
     int yes = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
     setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes));
+    /* Set before listen() so the TCP window scale negotiated in the handshake
+     * allows the data connections' large buffers; tb_net_accept then sets
+     * each accepted connection's own size. */
+    tb_net_set_large_rcvbuf(fd);
 
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
@@ -124,7 +143,9 @@ int tb_net_listen(uint16_t port) {
     if (bind(fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
         perror("[net] bind"); close(fd); return -1;
     }
-    if (listen(fd, 1) < 0) {
+    /* Room for data streams that connect together, and for a session that
+     * waits behind a short connection. */
+    if (listen(fd, 16) < 0) {
         perror("[net] listen"); close(fd); return -1;
     }
 
@@ -138,10 +159,11 @@ int tb_net_accept(int server_fd) {
     if (c < 0) return -1;
     int fl = fcntl(c, F_GETFL, 0);
     fcntl(c, F_SETFL, fl | O_NONBLOCK);
-    /* A 5K HEVC keyframe can approach several MB. Ask for the largest buffer
-     * the kernel accepts (macOS caps it below kern.ipc.maxsockbuf, 8 MB by
-     * default) so a keyframe burst does not stall the sender's send window. */
-    static const int rcvbuf_sizes[] = { 8 << 20, 6 << 20, 4 << 20 };
+    /* Keep the 3.4.2 receive-window budget. A larger window hides a slow decoder
+     * from TCP backpressure and queues stale video before the newest-frame
+     * presentation policy can act. The parser assembles keyframes across reads;
+     * they do not need to fit in the kernel receive window. */
+    static const int rcvbuf_sizes[] = { 4 << 20, 2 << 20, 1 << 20 };
     for (size_t i = 0; i < sizeof(rcvbuf_sizes) / sizeof(rcvbuf_sizes[0]); i++) {
         int rcvbuf = rcvbuf_sizes[i];
         if (setsockopt(c, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf)) == 0) break;

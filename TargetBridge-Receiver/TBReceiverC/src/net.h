@@ -19,7 +19,10 @@ struct tb_parser {
     size_t     cap;     /* allocated capacity */
     tb_pkt_cb  cb;
     void      *ud;
+    uint32_t   max_packet; /* largest packet accepted; 0 = TB_MAX_PACKET_BYTES */
 };
+
+#define TB_MAX_PACKET_BYTES (64u * 1024u * 1024u)
 
 void tb_parser_init  (struct tb_parser *p, tb_pkt_cb cb, void *ud);
 void tb_parser_free  (struct tb_parser *p);
@@ -31,6 +34,9 @@ int tb_parser_feed_until(struct tb_parser *p, const uint8_t *data, size_t n,
 
 /* Server: returns listening fd (>=0) or -1 on failure. Non-blocking. */
 int  tb_net_listen   (uint16_t port);
+
+/* Receive buffer of up to 16 MiB for a parallel data connection. */
+void tb_net_set_large_rcvbuf(int fd);
 
 /* Accept one client. Returns client fd or -1. Sets non-blocking. */
 int  tb_net_accept   (int server_fd);
